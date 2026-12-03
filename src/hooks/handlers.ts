@@ -4,6 +4,7 @@ import { KERF_HOOK_LOG } from "../core/paths.js";
 import { describeLimit, evaluateGuard, type GuardDeps, type GuardResult, type LimitStatus } from "../guard/limits.js";
 import { SpendIndex } from "../guard/spendIndex.js";
 import { SessionState, detectRunaway, toolSignature } from "../guard/runaway.js";
+import { renderStatusline } from "./statusline.js";
 
 /**
  * Claude Code hook handlers. One Node entry point (`dist/hook.js <event>`, or
@@ -19,8 +20,8 @@ import { SessionState, detectRunaway, toolSignature } from "../guard/runaway.js"
  * - Any internal error: exit 0 with no stdout (fail open).
  */
 
-export type HookEvent = "pre-tool-use" | "stop" | "notification";
-export const HOOK_EVENTS: HookEvent[] = ["pre-tool-use", "stop", "notification"];
+export type HookEvent = "pre-tool-use" | "stop" | "notification" | "statusline";
+export const HOOK_EVENTS: HookEvent[] = ["pre-tool-use", "stop", "notification", "statusline"];
 
 export interface HookInput {
   session_id?: string;
@@ -36,6 +37,8 @@ export interface HookInput {
 export interface HookOutput {
   /** JSON object to print on stdout, or null for no output. */
   json: Record<string, unknown> | null;
+  /** Plain text for stdout (status line). */
+  text?: string;
   exitCode: 0;
   /** One-line diagnostic for stderr (Claude Code does not show it on exit 0). */
   stderr?: string;
@@ -194,6 +197,8 @@ export function runHook(event: string, stdin: string, env: HookEnv = {}): HookOu
         return handleStop(input, env);
       case "notification":
         return handleNotification(input, env);
+      case "statusline":
+        return { json: null, text: renderStatusline(input, { deps: env.deps, projectDir: env.projectDir }), exitCode: 0 };
       default:
         return { json: null, exitCode: 0, stderr: `kerf hook: unknown event "${event}" (expected ${HOOK_EVENTS.join(", ")}); allowing.` };
     }
@@ -212,6 +217,7 @@ export async function readStdin(): Promise<string> {
 
 export function emit(out: HookOutput): void {
   if (out.json) process.stdout.write(JSON.stringify(out.json) + "\n");
+  if (out.text) process.stdout.write(out.text + "\n");
   if (out.stderr) process.stderr.write(out.stderr + "\n");
   process.exitCode = out.exitCode;
 }

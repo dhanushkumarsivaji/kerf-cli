@@ -1,0 +1,56 @@
+import { evaluateGuard, formatUsd, type GuardDeps, type LimitStatus } from "../guard/limits.js";
+import { SpendIndex, sessionFiles } from "../guard/spendIndex.js";
+
+/**
+ * `kerf statusline`: one short line for Claude Code's status line
+ * (https://code.claude.com/docs/en/statusline). Claude Code passes session
+ * JSON on stdin (session_id, transcript_path, workspace.project_dir, ...) and
+ * shows whatever the command prints on stdout when it exits 0.
+ *
+ * Output: the limit closest to its cap, e.g. "kerf $3.20 / $5.00 session (64%)";
+ * with no limits set, this session's spend, e.g. "kerf $1.23 this session".
+ */
+
+export interface StatuslineInput {
+  session_id?: string;
+  transcript_path?: string;
+  cwd?: string;
+  workspace?: { current_dir?: string; project_dir?: string };
+}
+
+const SHORT: Record<LimitStatus["scope"], string> = {
+  project: "project",
+  session: "session",
+  "global-daily": "today",
+  run: "run",
+};
+
+const COLORS = { green: "\x1b[32m", yellow: "\x1b[33m", red: "\x1b[31m", reset: "\x1b[0m" };
+
+export function renderStatusline(
+  input: StatuslineInput,
+  opts: { deps?: GuardDeps; color?: boolean; projectDir?: string } = {},
+): string {
+  const index = opts.deps?.index ?? new SpendIndex();
+  const projectPath =
+    opts.projectDir ?? input.workspace?.project_dir ?? process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd();
+  const result = evaluateGuard(
+    { projectPath, transcriptPath: input.transcript_path, sessionId: input.session_id },
+    { ...opts.deps, index },
+  );
+  const paint = (text: string, color: keyof typeof COLORS): string =>
+    opts.color === false ? text : `${COLORS[color]}${text}${COLORS.reset}`;
+
+  const w = result.worst;
+  if (w) {
+    const color = w.over ? "red" : w.percent >= result.warnAtPercent ? "yellow" : "green";
+    const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%)`;
+    return paint(text, color) + (w.over && result.override ? " override on" : "");
+  }
+  if (input.transcript_path) {
+    const spent = index.sum(sessionFiles(input.transcript_path).map((f) => index.update(f)));
+    index.save();
+    return `kerf ${formatUsd(spent)} this session`;
+  }
+  return "kerf: no session";
+}

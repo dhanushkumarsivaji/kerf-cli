@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Added: live budget in the status line (Task 6)
+- `kerf statusline` prints e.g. `kerf $3.20 / $5.00 session (64%)` for Claude Code's status line, on the same fast path as the hooks. `kerf statusline --install` sets it up.
+- `npm run test:bench` runs the hook and status line latency benchmark alone (strict < 100 ms over Node start-up); CI runs it on all three OSes.
+
 ### Added: Claude Code plugin (Task 5)
 - `plugin/` + `.claude-plugin/marketplace.json`: PreToolUse/Stop hooks, the kerf MCP server, and a `/kerf:cost` skill. Passes `claude plugin validate`. Not submitted to any public marketplace.
 - `kerf init --plugin`; every `kerf init` writes `~/.kerf/install.json` so the plugin can find kerf-cli. `kerf doctor` warns when plugin and settings.json hooks would both run.

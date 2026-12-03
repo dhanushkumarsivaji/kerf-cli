@@ -208,6 +208,12 @@ describe("installer", () => {
  * (CI builds before testing).
  */
 const HOOK_JS = join(__dirname, "..", "dist", "hook.js");
+/**
+ * Target: < 100 ms over bare Node on a warm machine. `npm run test:bench` runs this file
+ * alone and enforces that (KERF_BENCH_STRICT=1). Inside the parallel `npm test`, other
+ * test files compete for the CPU, so only a loose sanity limit applies there.
+ */
+const LIMIT_MS = process.env.KERF_BENCH_STRICT ? (process.env.CI ? 150 : 100) : 400;
 describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
   it("answers a PreToolUse budget check quickly", () => {
     const sb = makeSandbox();
@@ -246,7 +252,11 @@ describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
     );
     expect(cold.status).toBe(0);
     expect(cold.stdout).toBe("");
+
+    const line = fastest([HOOK_JS, "statusline"]) - bare;
+    console.log(`[bench] statusline: kerf overhead ${line.toFixed(0)} ms`);
+    expect(line).toBeLessThan(LIMIT_MS);
     // Target: < 100 ms on top of Node startup on a warm machine; CI runners are noisier.
-    expect(overhead).toBeLessThan(process.env.CI ? 250 : 100);
+    expect(overhead).toBeLessThan(LIMIT_MS);
   }, 60_000);
 });

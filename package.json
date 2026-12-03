@@ -30,6 +30,7 @@
     "dev": "tsup --watch",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:bench": "npm run build && node scripts/bench.mjs",
     "lint": "tsc --noEmit",
     "prepublishOnly": "npm run build && npm run test"
   },

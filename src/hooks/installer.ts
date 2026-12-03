@@ -212,3 +212,26 @@ export function writeInstallPointer(
   writeFileSync(path, JSON.stringify(pointer, null, 2) + "\n");
   return path;
 }
+
+/**
+ * Point Claude Code's status line at kerf (https://code.claude.com/docs/en/statusline).
+ * Refuses to replace a different status line unless `force` is set.
+ */
+export function installStatusline(
+  opts: { global?: boolean; settingsPath?: string; hookScriptPath?: string; force?: boolean } = {},
+): { settingsPath: string; command: string; replaced?: unknown } {
+  const settingsPath = settingsPathFor({ global: opts.global ?? true, settingsPath: opts.settingsPath });
+  const hookScriptPath = opts.hookScriptPath ?? defaultHookScriptPath();
+  const command = `node "${hookScriptPath.replace(/\\/g, "/")}" statusline`;
+  const settings = readSettings(settingsPath);
+  const existing = settings.statusLine as { command?: string } | undefined;
+  if (existing && !isKerfHookCommand(`${existing.command ?? ""} `) && !opts.force) {
+    throw new Error(
+      `${settingsPath} already has a status line (${JSON.stringify(existing)}). ` +
+        "Re-run with --force to replace it, or add kerf's output to your own script: " + command,
+    );
+  }
+  settings.statusLine = { type: "command", command, padding: 0 };
+  writeSettings(settingsPath, settings);
+  return { settingsPath, command, replaced: existing };
+}

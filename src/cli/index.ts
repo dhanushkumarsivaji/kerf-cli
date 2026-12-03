@@ -22,6 +22,7 @@ import { registerRoiCommand } from "./commands/roi.js";
 import { registerPricingCommand } from "./commands/pricing.js";
 import { registerHookCommand } from "./commands/hook.js";
 import { registerGuardCommand } from "./commands/guard.js";
+import { registerStatuslineCommand } from "./commands/statusline.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -56,6 +57,7 @@ registerRoiCommand(program);
 registerPricingCommand(program);
 registerHookCommand(program);
 registerGuardCommand(program);
+registerStatuslineCommand(program);
 
 // Default to watch if no command given
 program.action(async () => {

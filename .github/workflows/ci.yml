@@ -29,3 +29,7 @@ jobs:
       # Build first so the hook end-to-end benchmark (tests/hooks.test.ts) runs.
       - run: npm run build
       - run: npm test
+      # Hook + status line latency, measured alone so other tests do not skew it.
+      - run: node scripts/bench.mjs
+        env:
+          CI: "true"

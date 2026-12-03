@@ -650,6 +650,14 @@ kerf guard limits --runaway warn       # or: block, off
 - **Soft landing**: once per session at the warning level (`--warn`, default 80%) and again at 95%, kerf adds a note to Claude's context: finish the current step, avoid big new explorations, summarise progress, and suggest a cheaper model if more work is needed.
 - **Runaway detection** looks for *sustained* patterns only: the last 3 turns each costing over 5x the session's usual turn; the same tool call with the same input 5 times in a row (or 10 of the last 20); or cache hits falling from over 60% to under 10% for 3 large turns. One expensive turn, one cache miss after a break, or re-running tests between edits does not count. `warn` tells Claude (and you) once per rule per session; `block` denies the looping tool call until you run `kerf guard allow`.
 
+**Live spend in Claude Code's status line**
+
+```bash
+kerf statusline --install          # writes statusLine in ~/.claude/settings.json
+```
+
+The status line then shows the limit closest to its cap, coloured green, yellow (at the warning level) or red (over), for example `kerf $3.20 / $5.00 session (64%)`. With no limits set it shows this session's spend (`kerf $1.23 this session`). It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
+
 **Exit codes of `kerf guard --max`**
 
 | Code | Meaning |
@@ -998,6 +1006,7 @@ kerf report --period week
 | `kerf budget check` | Exit 0 if under every limit, 2 if at or over one |
 | `kerf init --remove` | Remove kerf's hooks from Claude Code settings |
 | `kerf init --plugin` | Prepare for the Claude Code plugin (no settings.json hooks) |
+| `kerf statusline --install` | Show spend vs. limit in Claude Code's status line |
 | `kerf guard --max <$> -- <cmd>` | Run a command and stop it at a $ limit |
 | `kerf guard limits` | Show/set per-session limit and daily cap |
 | `kerf guard allow` | Lift session/project/daily limits for 30 min |

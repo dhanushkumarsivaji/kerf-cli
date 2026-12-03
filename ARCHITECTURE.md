@@ -243,6 +243,10 @@ A limit is reached when spent ≥ limit. `kerf guard allow` writes `guard-overri
 
 `kerf guard --max` (`runner.ts`): checks the other limits first (exit 3 if one is reached), records the run baseline, adds `--max-budget-usd` to `claude -p` (https://code.claude.com/docs/en/cli-reference), spawns the command with `KERF_GUARD_RUN` set so kerf's PreToolUse hook in the child enforces the run limit gracefully, polls spend every second, and at the limit stops the process (SIGTERM then SIGKILL after 5 s; `taskkill /T /F` on Windows). On Windows, `.cmd`/`.bat` shims run through `cmd.exe /d /s /c` with MSVCRT quoting and caret escaping.
 
+## Status line
+
+`kerf statusline --install` writes `{"statusLine":{"type":"command","command":"node \"<kerf>/dist/hook.js\" statusline","padding":0}}` (https://code.claude.com/docs/en/statusline). Forward slashes are used because Git Bash on Windows treats backslashes as escapes. Claude Code passes session JSON on stdin; `src/hooks/statusline.ts` uses `transcript_path` and `workspace.project_dir`, runs `evaluateGuard` (same spend index and budget cache as the hooks) and prints one line with ANSI colour. `npm run test:bench` measures it alongside the PreToolUse hook.
+
 ## Claude Code plugin
 
 `.claude-plugin/marketplace.json` (repo root) lists one plugin, `kerf`, with source `./plugin`. Layout follows https://code.claude.com/docs/en/plugins-reference:
