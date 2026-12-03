@@ -310,6 +310,7 @@ export function registerSummaryCommand(program: Command): void {
           }
         }
 
+        console.log(chalk.dim("\n  Costs: kerf's price table (`kerf pricing list`). Claude Code's own figure appears in the status line as \"native\"."));
         console.log();
       } finally {
         db.close();

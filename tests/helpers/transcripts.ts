@@ -45,6 +45,7 @@ export interface Sandbox {
   projectDir: string;
   dbPath: string;
   configPath: string;
+  nativeDir: string;
   deps: () => GuardDeps;
   transcript: (sessionId: string) => string;
   append: (file: string, text: string) => void;
@@ -62,6 +63,7 @@ export function makeSandbox(): Sandbox {
   const dbPath = join(root, "kerf", "kerf.db");
   const configPath = join(root, "kerf", "config.json");
   const indexPath = join(root, "kerf", "spend-index.json");
+  const nativeDir = join(root, "kerf", "native");
   return {
     root,
     projectsDir,
@@ -69,7 +71,8 @@ export function makeSandbox(): Sandbox {
     projectDir,
     dbPath,
     configPath,
-    deps: () => ({ dbPath, configPath, projectsDir, index: new SpendIndex(indexPath) }),
+    nativeDir,
+    deps: () => ({ dbPath, configPath, projectsDir, nativeDir, index: new SpendIndex(indexPath) }),
     transcript: (sessionId) => join(projectDir, `${sessionId}.jsonl`),
     append: (file, text) => {
       mkdirSync(dirname(file), { recursive: true });

@@ -14,6 +14,7 @@ import {
 import { SpendIndex, listJsonl, sessionFiles } from "./spendIndex.js";
 import { RUN_ENV, loadRun, runSpend } from "./run.js";
 import { activeOverride, type Override } from "./override.js";
+import { NATIVE_SOURCE, TABLE_SOURCE, readNativeCost, type CostSource, type NativeCost } from "./nativeCost.js";
 
 dayjs.extend(isoWeek);
 
@@ -30,6 +31,11 @@ export interface LimitStatus {
   over: boolean;
   /** Command that raises or removes this limit. */
   raise: string;
+  /** Where `spent` comes from: Claude Code's own figure ("native") or kerf's price table. */
+  source: CostSource;
+  /** Session limit only: both figures, when both are known. `spent` is the larger. */
+  nativeUsd?: number;
+  tableUsd?: number;
 }
 
 export interface GuardConfig {
@@ -51,6 +57,11 @@ export interface GuardContext {
   /** Session transcript, when called from a hook. */
   transcriptPath?: string;
   sessionId?: string;
+  /**
+   * Claude Code's own session cost, when the caller already has it (the status
+   * line). Otherwise it is read from ~/.kerf/native/<session>.json.
+   */
+  native?: NativeCost | null;
 }
 
 export interface GuardResult {
@@ -176,9 +187,35 @@ export function projectSpend(projectPath: string, period: BudgetPeriod, deps: Gu
   return spent;
 }
 
-function status(scope: LimitScope, label: string, limit: number, spent: number, raise: string): LimitStatus {
+function status(
+  scope: LimitScope,
+  label: string,
+  limit: number,
+  spent: number,
+  raise: string,
+  source: CostSource = TABLE_SOURCE,
+): LimitStatus {
   const percent = limit > 0 ? (spent / limit) * 100 : 0;
-  return { scope, label, limit, spent, percent, over: spent >= limit, raise };
+  return { scope, label, limit, spent, percent, over: spent >= limit, raise, source };
+}
+
+/**
+ * This session's spend: the larger of Claude Code's own figure and kerf's
+ * price-table figure (sub-agent transcripts included on kerf's side, as they
+ * are in Claude Code's total). The larger one is used so a limit can only
+ * fire earlier, never later: the native figure lags by up to one reply
+ * (the status line updates after each message), and the price table may be
+ * stale or miss organisation-specific rates.
+ */
+export function sessionSpend(
+  ctx: GuardContext,
+  index: SpendIndex,
+  nativeDir?: string,
+): { spent: number; source: CostSource; nativeUsd?: number; tableUsd: number } {
+  const tableUsd = ctx.transcriptPath ? index.sum(sessionFiles(ctx.transcriptPath).map((f) => index.update(f))) : 0;
+  const native = ctx.native !== undefined ? ctx.native : readNativeCost(ctx.sessionId, ctx.transcriptPath, nativeDir);
+  if (native && native.usd >= tableUsd) return { spent: native.usd, source: NATIVE_SOURCE, nativeUsd: native.usd, tableUsd };
+  return { spent: tableUsd, source: TABLE_SOURCE, nativeUsd: native?.usd, tableUsd };
 }
 
 export interface GuardDeps {
@@ -190,6 +227,8 @@ export interface GuardDeps {
   /** Run state file (defaults to the KERF_GUARD_RUN environment variable). */
   runPath?: string;
   overridePath?: string;
+  /** Where the status line saves Claude Code's own cost (default ~/.kerf/native). */
+  nativeDir?: string;
 }
 
 /**
@@ -214,8 +253,12 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
   }
 
   if (config.sessionMaxUsd !== undefined && ctx.transcriptPath) {
-    const spent = index.sum(sessionFiles(ctx.transcriptPath).map((f) => index.update(f)));
-    limits.push(status("session", "session limit", config.sessionMaxUsd, spent, "kerf guard limits --session <usd>"));
+    const s = sessionSpend(ctx, index, deps.nativeDir);
+    limits.push({
+      ...status("session", "session limit", config.sessionMaxUsd, s.spent, "kerf guard limits --session <usd>", s.source),
+      nativeUsd: s.nativeUsd,
+      tableUsd: s.tableUsd,
+    });
   }
 
   if (config.globalDailyMaxUsd !== undefined) {
@@ -247,7 +290,7 @@ export function formatUsd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
 
-/** One-line description of a limit, e.g. "$5.20 of $5.00 weekly project budget (104%)". */
+/** One-line description of a limit, e.g. "$5.20 of $5.00 session limit (104%, native)". */
 export function describeLimit(l: LimitStatus): string {
-  return `${formatUsd(l.spent)} of ${formatUsd(l.limit)} ${l.label} (${l.percent.toFixed(0)}%)`;
+  return `${formatUsd(l.spent)} of ${formatUsd(l.limit)} ${l.label} (${l.percent.toFixed(0)}%, ${l.source})`;
 }

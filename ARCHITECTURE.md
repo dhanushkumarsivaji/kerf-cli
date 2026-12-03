@@ -235,7 +235,7 @@ Claude Code names a project's transcript directory by replacing every non-alphan
 | Scope | Configured by | Spend counted |
 |-------|---------------|---------------|
 | project | `kerf budget set` (SQLite `budgets`) | project transcripts since the daily/weekly/monthly period start |
-| session | `kerf guard limits --session` (`config.json` `guard.sessionMaxUsd`) | `transcript_path` plus `<session>/subagents/*.jsonl` |
+| session | `kerf guard limits --session` (`config.json` `guard.sessionMaxUsd`) | max(Claude Code's own cost saved by the status line, price table over `transcript_path` plus `<session>/subagents/*.jsonl`) |
 | global-daily | `kerf guard limits --daily` (`guard.globalDailyMaxUsd`) | every transcript modified today, today's spend only |
 | run | `kerf guard --max` (run file in `~/.kerf/runs/`, path in `KERF_GUARD_RUN`) | project transcripts minus the baseline recorded at start |
 
@@ -246,6 +246,30 @@ A limit is reached when spent ≥ limit. `kerf guard allow` writes `guard-overri
 ## Status line
 
 `kerf statusline --install` writes `{"statusLine":{"type":"command","command":"node \"<kerf>/dist/hook.js\" statusline","padding":0}}` (https://code.claude.com/docs/en/statusline). Forward slashes are used because Git Bash on Windows treats backslashes as escapes. Claude Code passes session JSON on stdin; `src/hooks/statusline.ts` uses `transcript_path` and `workspace.project_dir`, runs `evaluateGuard` (same spend index and budget cache as the hooks) and prints one line with ANSI colour. `npm run test:bench` measures it alongside the PreToolUse hook.
+
+### Native cost (Claude Code's own figure)
+
+**What the docs say.** `cost.total_cost_usd` in the status line input is the "Estimated session cost in USD, computed client-side at list price unless a `modelPricing` table is in effect. May differ from your actual bill" (https://code.claude.com/docs/en/statusline). Hook input has no cost field (https://code.claude.com/docs/en/hooks). Headless `--output-format json` returns `total_cost_usd` and a per-model breakdown, but only in the final result (https://code.claude.com/docs/en/headless). OpenTelemetry has `claude_code.cost.usage` and the `api_request` event's `cost_usd` (https://code.claude.com/docs/en/monitoring-usage), but using them needs a receiver (Phase 3). Codex CLI reports tokens only, no USD (https://learn.chatgpt.com/docs/non-interactive-mode), so Codex always uses the price table.
+
+**What we measured** (on Claude Code 2.x):
+
+| Check | Result |
+|---|---|
+| Status line in `claude -p` | Does not run. A SessionStart hook in the same settings file did run, so the settings were loaded. |
+| `-p` result with one sub-agent | Its `modelUsage` tokens equal the main transcript plus `subagents/agent-*.jsonl`, and kerf's price table over those same files gives exactly the same `total_cost_usd`. The main transcript alone gives about half. |
+| Interactive status line with one sub-agent | `total_cost_usd` is exactly the sum of the OTel `api_request` costs, including the sub-agent's requests and a small auxiliary request (the session title). |
+
+So the native figure includes sub-agents, and kerf's side must include them too: `sessionFiles()` already adds `<session>/subagents/*.jsonl`. It also includes small auxiliary requests (session titles) that are not in any transcript, so native can be slightly higher than the price table even when every rate agrees.
+
+**Flow** (`src/guard/nativeCost.ts`):
+
+- The status line takes `{session_id, transcript_path, cost.total_cost_usd, model.id, fast_mode}` from its stdin.
+- It saves them atomically to `~/.kerf/native/<session_id>.json`, skipping the write when nothing changed. Session ids must match `[A-Za-z0-9_-]`, so a crafted id cannot become a path.
+- `evaluateGuard`'s session scope calls `sessionSpend()`. That reads the file only when the session id and `transcript_path` match, and uses `max(native, price table)`. The larger figure wins because the native one lags by up to one reply (the status line updates after each assistant message, debounced 300 ms), and the price table may be stale or miss organisation rates.
+- `LimitStatus.source` is `"native"` or `"price table"`; ties go to native. `describeLimit()` appends it, so block reasons, soft-landing text, `kerf guard status` and `kerf budget check` all carry it.
+- `src/cli/index.ts` prunes files older than 7 days after normal commands.
+
+One unexplained observation, noted because live limits depend on transcripts: two interactive sessions started from a script in a separate console window, with an initial prompt, never wrote their main transcript before they were stopped. Normal interactive sessions and `-p` runs wrote theirs as they went.
 
 ## Claude Code plugin
 
@@ -331,6 +355,7 @@ OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters spl
 | `~/.kerf/pricing-cache.json` | Prices downloaded by auto-refresh |
 | `~/.kerf/pricing-refresh.json` | Auto-refresh state (last attempt, ETag, notice shown) |
 | `~/.kerf/unknown-models.json` | Unknown models noted by the hook for the next refresh |
+| `~/.kerf/native/<session>.json` | Claude Code's own session cost, saved by the status line |
 | `~/.kerf/external-additions.json` | External usage import (Cursor/Copilot/…) |
 | `~/.kerf/otel-sources.json` | OpenTelemetry log source mapping |
 | `~/.kerf/session-log.jsonl` | kerf-cli hook event log |

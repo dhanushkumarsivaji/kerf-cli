@@ -43,7 +43,7 @@ describe("PreToolUse hook (docs: code.claude.com/docs/en/hooks)", () => {
     const hso = out.json!.hookSpecificOutput as Record<string, string>;
     expect(hso.hookEventName).toBe("PreToolUse");
     expect(hso.permissionDecision).toBe("deny");
-    expect(hso.permissionDecisionReason).toMatch(/\$6\.00 of \$5\.00 daily project budget \(120%\)/);
+    expect(hso.permissionDecisionReason).toMatch(/\$6\.00 of \$5\.00 daily project budget \(120%, price table\)/);
     expect(hso.permissionDecisionReason).toMatch(/kerf budget set/);
     expect(out.json!.systemMessage).toMatch(/kerf blocked a tool call/);
   });
@@ -78,7 +78,7 @@ describe("Stop hook", () => {
     sb.setBudget(7);
     sb.append(sb.transcript("s1"), assistantLine("m1") + assistantLine("m2")); // $6 of $7 = 86%
     const out = runHook("stop", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() });
-    expect(out.json).toEqual({ systemMessage: expect.stringMatching(/\$6\.00 of \$7\.00 daily project budget \(86%\) used/) });
+    expect(out.json).toEqual({ systemMessage: expect.stringMatching(/\$6\.00 of \$7\.00 daily project budget \(86%, price table\) used/) });
     expect(out.json).not.toHaveProperty("decision");
   });
 

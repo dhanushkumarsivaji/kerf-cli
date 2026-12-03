@@ -13,6 +13,8 @@ export const KERF_PRICING_CACHE = join(KERF_DIR, "pricing-cache.json");
 export const KERF_PRICING_STATE = join(KERF_DIR, "pricing-refresh.json");
 /** Models the hook or status line saw without a price, for the next refresh. */
 export const KERF_UNKNOWN_PENDING = join(KERF_DIR, "unknown-models.json");
+/** Claude Code's own session cost, saved by the status line (one file per session). */
+export const KERF_NATIVE_DIR = join(KERF_DIR, "native");
 export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");
 export const KERF_CONFIG_FILE = join(KERF_DIR, "config.json");
 export const KERF_SPEND_INDEX = join(KERF_DIR, "spend-index.json");

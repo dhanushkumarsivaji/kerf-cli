@@ -656,7 +656,14 @@ kerf guard limits --runaway warn       # or: block, off
 kerf statusline --install          # writes statusLine in ~/.claude/settings.json
 ```
 
-The status line then shows the limit closest to its cap, coloured green, yellow (at the warning level) or red (over), for example `kerf $3.20 / $5.00 session (64%)`. With no limits set it shows this session's spend (`kerf $1.23 this session`). It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
+The status line then shows the limit closest to its cap, coloured green, yellow (at the warning level) or red (over), for example `kerf $3.20 / $5.00 session (64%) · native`. With no limits set it shows this session's spend (`kerf $1.23 this session · native`).
+
+**Where the number comes from.** Every figure kerf shows for a live limit says where it comes from:
+
+- **native** is Claude Code's own session cost, `cost.total_cost_usd`. Claude Code sends it to the status line command, and kerf saves it in `~/.kerf/native/` for its hooks (hooks do not receive it). It includes sub-agents. It is still an estimate that Claude Code computes at list price, or at your organisation's `modelPricing`; it is not your bill.
+- **price table** is kerf's own calculation from the transcripts and its price list. kerf uses it whenever there is no native figure: in `claude -p` runs (the status line does not run there, so `kerf guard` runs always use the price table), when you use a different status line, for Codex CLI, and for history reports.
+
+For the session limit kerf uses the **larger** of the two, so the limit can only trigger earlier, never later. The block message names the figure that triggered it, for example `$5.40 of $5.00 session limit (108%, native)`. Project budgets and the daily cap always use the price table: Claude Code's figure is per session, not per project or per day. It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
 
 **Exit codes of `kerf guard --max`**
 
@@ -1090,6 +1097,7 @@ kerf report --period week
 ├── spend-index.json                 ← Cache: bytes already read per transcript, cost per day
 ├── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
 ├── guard-override.json              ← Present while `kerf guard allow` is active
+├── native/<session>.json            ← Claude Code's own session cost, saved by the status line (deleted after 7 days)
 ├── session-state.json               ← Recent tool calls per session (runaway check)
 ├── install.json                     ← Where kerf is installed (read by the Claude Code plugin)
 └── runs/                            ← One file per running `kerf guard --max` command

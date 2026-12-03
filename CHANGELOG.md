@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: Claude Code's own cost for live limits
+- `kerf statusline` saves Claude Code's own session cost (`cost.total_cost_usd` from the status line input) to `~/.kerf/native/<session>.json`, because hooks do not receive it. Unchanged figures are not rewritten; files older than 7 days are pruned by normal commands.
+- The session limit uses the larger of that "native" figure and kerf's price-table figure, so it can only trigger earlier. Every live figure is labelled with its source: `native` or `price table`. Examples: `kerf $3.20 / $5.00 session (64%) · native` in the status line, and `$5.40 of $5.00 session limit (108%, native)` in block messages, `kerf guard status` and `kerf budget check`. JSON output has `source`, plus `nativeUsd` and `tableUsd` for the session limit.
+- When there is no native figure, kerf falls back to the price table. That covers `claude -p` runs (the status line does not run there), another status line, Codex CLI, and project and daily limits.
+- Measured on Claude Code 2.x:
+  - the status line does not run in `-p` mode, although project hooks do;
+  - `total_cost_usd` includes sub-agents and auxiliary requests such as session-title generation;
+  - with the same requests, it matches kerf's price table to the last digit.
+
 ### Added: automatic price refresh
 - Normal commands refresh prices from LiteLLM's public price list at most once a day, while the command runs, into `~/.kerf/pricing-cache.json`. Only prices that differ from the bundle are stored. The refresh never runs from the hook, status line, MCP server or `kerf pricing`. It sends the ETag, so an unchanged file is not downloaded again.
 - A model without a price triggers an earlier refresh (at most once an hour, once per model). The hook and the status line note such models in `~/.kerf/unknown-models.json` instead of downloading. After new prices arrive, messages stored at $0 are re-costed.

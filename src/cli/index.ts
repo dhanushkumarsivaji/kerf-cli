@@ -24,6 +24,7 @@ import { registerHookCommand } from "./commands/hook.js";
 import { registerGuardCommand } from "./commands/guard.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
 import { runCli } from "./run.js";
+import { pruneNativeCosts } from "../guard/nativeCost.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -69,5 +70,11 @@ program.action(async () => {
 // Commands end through exitCli(), so a short command still waits for a
 // download that is in progress (bounded by its timeout) before exiting.
 const result = await runCli(program);
+// Claude Code's own session costs saved by the status line: drop week-old files.
+try {
+  pruneNativeCosts();
+} catch {
+  // best effort
+}
 if (result.forced) process.exit(result.code);
 process.exitCode = result.code;

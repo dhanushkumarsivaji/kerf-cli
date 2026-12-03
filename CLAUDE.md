@@ -29,7 +29,7 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - Settings: ~/.claude/settings.json (global), .claude/settings.json (project)
 - MCP config: .mcp.json (project), ~/.claude.json (user)
 - Hooks: ~/.claude/settings.json hooks[] array
-- kerf data: ~/.kerf/kerf.db, ~/.kerf/config.json, ~/.kerf/pricing.json, ~/.kerf/pricing-cache.json (auto-refresh), ~/.kerf/spend-index.json, ~/.kerf/install.json
+- kerf data: ~/.kerf/kerf.db, ~/.kerf/config.json, ~/.kerf/pricing.json, ~/.kerf/pricing-cache.json (auto-refresh), ~/.kerf/spend-index.json, ~/.kerf/install.json, ~/.kerf/native/<session>.json (Claude Code's own cost, from the status line)
 - Hook docs: https://code.claude.com/docs/en/hooks (check before changing hook output)
 
 ## Testing

@@ -23,15 +23,15 @@ describe("renderStatusline", () => {
   it("shows session spend when no limit is set", () => {
     const sb = makeSandbox();
     sb.append(sb.transcript("s1"), assistantLine("m1"));
-    expect(renderStatusline(input(sb), { deps: sb.deps() })).toBe("kerf $3.00 this session");
+    expect(renderStatusline(input(sb), { deps: sb.deps() })).toBe("kerf $3.00 this session · price table");
   });
 
   it("shows the limit closest to its cap, e.g. $3.20 / $5.00 (64%)", () => {
     const sb = makeSandbox();
     writeFileSync(sb.configPath, JSON.stringify({ guard: { sessionMaxUsd: 5 } }));
     sb.append(sb.transcript("s1"), assistantLine("m1", { inputTokens: 1_000_000, outputTokens: 13_334 })); // ~$3.20
-    expect(renderStatusline(input(sb), { deps: sb.deps(), color: false })).toBe("kerf $3.20 / $5.00 session (64%)");
-    expect(renderStatusline(input(sb), { deps: sb.deps() })).toBe("\x1b[32mkerf $3.20 / $5.00 session (64%)\x1b[0m");
+    expect(renderStatusline(input(sb), { deps: sb.deps(), color: false })).toBe("kerf $3.20 / $5.00 session (64%) · price table");
+    expect(renderStatusline(input(sb), { deps: sb.deps() })).toBe("\x1b[32mkerf $3.20 / $5.00 session (64%) · price table\x1b[0m");
   });
 
   it("turns yellow at the warning level and red over the limit", () => {
@@ -46,7 +46,7 @@ describe("renderStatusline", () => {
   it("is reachable through the fast hook entry and never fails", () => {
     const sb = makeSandbox();
     sb.append(sb.transcript("s1"), assistantLine("m1"));
-    expect(runHook("statusline", JSON.stringify(input(sb)), { deps: sb.deps() }).text).toBe("kerf $3.00 this session");
+    expect(runHook("statusline", JSON.stringify(input(sb)), { deps: sb.deps() }).text).toBe("kerf $3.00 this session · price table");
     expect(runHook("statusline", "not json")).toMatchObject({ exitCode: 0 });
   });
 });

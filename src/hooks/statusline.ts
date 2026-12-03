@@ -1,5 +1,6 @@
-import { evaluateGuard, formatUsd, type GuardDeps, type LimitStatus } from "../guard/limits.js";
-import { SpendIndex, sessionFiles } from "../guard/spendIndex.js";
+import { evaluateGuard, formatUsd, sessionSpend, type GuardDeps, type LimitStatus } from "../guard/limits.js";
+import { SpendIndex } from "../guard/spendIndex.js";
+import { nativeCostFromStatusline, saveNativeCost } from "../guard/nativeCost.js";
 
 /**
  * `kerf statusline`: one short line for Claude Code's status line
@@ -7,8 +8,12 @@ import { SpendIndex, sessionFiles } from "../guard/spendIndex.js";
  * JSON on stdin (session_id, transcript_path, workspace.project_dir, ...) and
  * shows whatever the command prints on stdout when it exits 0.
  *
- * Output: the limit closest to its cap, e.g. "kerf $3.20 / $5.00 session (64%)";
- * with no limits set, this session's spend, e.g. "kerf $1.23 this session".
+ * Output: the limit closest to its cap, e.g. "kerf $3.20 / $5.00 session (64%) · native";
+ * with no limits set, this session's spend, e.g. "kerf $1.23 this session · native".
+ * The label says where the number comes from: Claude Code's own cost
+ * ("native", from `cost.total_cost_usd` on stdin) or kerf's "price table".
+ * The status line also saves the native cost for the PreToolUse hook, which
+ * does not receive it (src/guard/nativeCost.ts).
  */
 
 export interface StatuslineInput {
@@ -16,6 +21,9 @@ export interface StatuslineInput {
   transcript_path?: string;
   cwd?: string;
   workspace?: { current_dir?: string; project_dir?: string };
+  cost?: { total_cost_usd?: number };
+  model?: { id?: string; display_name?: string };
+  fast_mode?: boolean;
 }
 
 const SHORT: Record<LimitStatus["scope"], string> = {
@@ -34,23 +42,29 @@ export function renderStatusline(
   const index = opts.deps?.index ?? new SpendIndex();
   const projectPath =
     opts.projectDir ?? input.workspace?.project_dir ?? process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd();
-  const result = evaluateGuard(
-    { projectPath, transcriptPath: input.transcript_path, sessionId: input.session_id },
-    { ...opts.deps, index },
-  );
+  const native = nativeCostFromStatusline(input);
+  if (native) {
+    try {
+      saveNativeCost(native, opts.deps?.nativeDir);
+    } catch {
+      // Saving is best effort; the line itself still shows the figure.
+    }
+  }
+  const ctx = { projectPath, transcriptPath: input.transcript_path, sessionId: input.session_id, native };
+  const result = evaluateGuard(ctx, { ...opts.deps, index });
   const paint = (text: string, color: keyof typeof COLORS): string =>
     opts.color === false ? text : `${COLORS[color]}${text}${COLORS.reset}`;
 
   const w = result.worst;
   if (w) {
     const color = w.over ? "red" : w.percent >= result.warnAtPercent ? "yellow" : "green";
-    const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%)`;
+    const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%) · ${w.source}`;
     return paint(text, color) + (w.over && result.override ? " override on" : "");
   }
   if (input.transcript_path) {
-    const spent = index.sum(sessionFiles(input.transcript_path).map((f) => index.update(f)));
+    const s = sessionSpend(ctx, index, opts.deps?.nativeDir);
     index.save();
-    return `kerf ${formatUsd(spent)} this session`;
+    return `kerf ${formatUsd(s.spent)} this session · ${s.source}`;
   }
   return "kerf: no session";
 }

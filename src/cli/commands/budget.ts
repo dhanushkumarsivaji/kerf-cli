@@ -62,7 +62,7 @@ export function registerBudgetCommand(program: Command): void {
       console.log(chalk.bold.cyan("\n  kerf-cli budget\n"));
       console.log(`  Period:  ${status.period} (${status.periodStart.slice(0, 10)} to ${status.periodEnd.slice(0, 10)})`);
       console.log(`  Budget:  ${formatCost(status.budget)}`);
-      console.log(`  Spent:   ${barColor(formatCost(status.spent))}`);
+      console.log(`  Spent:   ${barColor(formatCost(status.spent))} ${chalk.dim("(price table)")}`);
       console.log(`  ${barColor("[" + "\u2588".repeat(filled) + "\u2591".repeat(empty) + "]")} ${pct.toFixed(1)}%`);
 
       if (status.isOverBudget) {
