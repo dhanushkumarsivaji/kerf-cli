@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildProgram, ADVANCED_COMMANDS } from "../src/cli/program.js";
+import { buildProgram, ADVANCED_COMMANDS, ALIAS_COMMANDS, MAIN_COMMANDS } from "../src/cli/program.js";
 import { REMOVED_COMMANDS, removedMessage } from "../src/cli/removed.js";
 import { runCli } from "../src/cli/run.js";
 
@@ -19,10 +19,12 @@ afterEach(() => {
 });
 
 describe("4.0 command surface", () => {
-  it("the main help hides advanced commands and removed stubs", () => {
+  it("the main help shows exactly the six commands; advanced, aliases and stubs are hidden", () => {
     const shown = helpCommands();
     for (const name of [...ADVANCED_COMMANDS, ...Object.keys(REMOVED_COMMANDS)]) expect(shown).not.toContain(name);
-    expect(shown).toEqual(expect.arrayContaining(["init", "guard", "report", "ci", "doctor"]));
+    expect(shown).toEqual([...MAIN_COMMANDS]);
+    expect(shown).toEqual(["init", "guard", "status", "report", "ci", "doctor"]);
+    for (const name of ALIAS_COMMANDS) expect(shown).not.toContain(name);
   });
 
   it("the help footer names the advanced commands", () => {

@@ -5,14 +5,35 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
-import { installHooks, removeHooks, writeInstallPointer } from "../../hooks/installer.js";
+import { installHooks, installStatusline, removeHooks, writeInstallPointer } from "../../hooks/installer.js";
+import { loadConfigFile, saveConfigFile } from "../../core/config.js";
+import type { BudgetPeriod } from "../../guard/limits.js";
+import { setProjectBudget } from "./guard.js";
+
+/** Validate the limit flags before anything is written. Throws an actionable message. */
+export function parseInitLimits(opts: { session?: string; daily?: string; project?: string; period?: string }): {
+  session?: number;
+  daily?: number;
+  project?: number;
+  period: BudgetPeriod;
+} {
+  const usd = (v: string | undefined, flag: string): number | undefined => {
+    if (v === undefined) return undefined;
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) throw new Error(`${flag} must be a positive dollar amount, for example ${flag} 5`);
+    return n;
+  };
+  const period = (opts.period ?? "weekly") as BudgetPeriod;
+  if (!["daily", "weekly", "monthly"].includes(period)) throw new Error("--period must be daily, weekly or monthly");
+  return { session: usd(opts.session, "--session"), daily: usd(opts.daily, "--daily"), project: usd(opts.project, "--project"), period };
+}
 
 declare const __KERF_VERSION__: string;
 
 export function registerInitCommand(program: Command): void {
   program
     .command("init")
-    .description("Set up kerf-cli for the current project")
+    .description("Set up hooks, the status line and limits")
     .option("--global", "Install hooks globally")
     .option("--hooks-only", "Only install hooks")
     .option("--no-hooks", "Skip hook installation")
@@ -20,6 +41,12 @@ export function registerInitCommand(program: Command): void {
     .option("--enforce-budgets", "Install PreToolUse hook that BLOCKS Claude Code when over budget")
     .option("--remove", "Remove kerf hooks from Claude Code settings (keeps your data)")
     .option("--plugin", "Prepare for the kerf Claude Code plugin (database + install pointer, no settings.json hooks)")
+    .option("--session <usd>", "Set a per-session limit")
+    .option("--daily <usd>", "Set a daily cap across all projects")
+    .option("--project <usd>", "Set a budget for this project folder")
+    .option("--period <period>", "Period of the project budget: daily, weekly or monthly", "weekly")
+    .option("--no-statusline", "Do not set up the status line")
+    .option("--replace-statusline", "Replace an existing status line that is not kerf's")
     .action(async (opts) => {
       if (opts.remove) {
         try {
@@ -33,6 +60,15 @@ export function registerInitCommand(program: Command): void {
         }
         return;
       }
+      let limits: ReturnType<typeof parseInitLimits>;
+      try {
+        limits = parseInitLimits(opts);
+      } catch (err) {
+        console.error(chalk.red(`  kerf init: ${(err as Error).message}`));
+        process.exitCode = 1;
+        return;
+      }
+      const settingLimits = limits.session !== undefined || limits.daily !== undefined || limits.project !== undefined;
       console.log(chalk.bold.cyan("\n  Welcome to kerf-cli!\n"));
       console.log("  Setting up cost intelligence for Claude Code...\n");
 
@@ -99,11 +135,12 @@ export function registerInitCommand(program: Command): void {
         console.log("\n  Installing Claude Code hooks:");
         console.log("    - Stop: shows a budget warning when you near or pass a limit");
         console.log("    - Notification: logs Claude Code notifications to ~/.kerf/session-log.jsonl");
-        if (opts.enforceBudgets) console.log("    - PreToolUse: blocks tool calls once a limit is reached");
+        const enforce = Boolean(opts.enforceBudgets) || settingLimits;
+        if (enforce) console.log("    - PreToolUse: blocks tool calls once a limit is reached");
         console.log(`\n  Hooks will be added to ${opts.global ? "~/.claude" : ".claude"}/settings.json`);
 
         try {
-          const result = installHooks({ global: opts.global, force: opts.force, enforceBudgets: opts.enforceBudgets });
+          const result = installHooks({ global: opts.global, force: opts.force, enforceBudgets: enforce });
           for (const hook of result.installed) {
             console.log(chalk.green(`  Installed ${hook} hook`));
           }
@@ -117,6 +154,31 @@ export function registerInitCommand(program: Command): void {
         }
       }
 
+      // Status line: live spend vs limit, and Claude Code's own cost for the hooks.
+      if (opts.statusline !== false) {
+        try {
+          const r = installStatusline({ global: Boolean(opts.global), force: Boolean(opts.replaceStatusline) });
+          console.log(chalk.green(`  Status line set in ${r.settingsPath}`));
+        } catch (err) {
+          console.log(chalk.yellow(`  Status line not changed: ${(err as Error).message.split(". Re-run")[0]}.`));
+          console.log(chalk.dim("  Keep yours, or run kerf init --replace-statusline to use kerf's."));
+        }
+      }
+
+      // Limits
+      if (settingLimits) {
+        const file = loadConfigFile();
+        const guard = { ...(file.guard ?? {}) };
+        if (limits.session !== undefined) guard.sessionMaxUsd = limits.session;
+        if (limits.daily !== undefined) guard.globalDailyMaxUsd = limits.daily;
+        if (limits.session !== undefined || limits.daily !== undefined) saveConfigFile({ ...file, guard });
+        if (limits.session !== undefined) console.log(chalk.green(`  Session limit: $${limits.session.toFixed(2)}`));
+        if (limits.daily !== undefined) console.log(chalk.green(`  Daily cap (all projects): $${limits.daily.toFixed(2)}`));
+        if (limits.project !== undefined) console.log(chalk.green(`  ${setProjectBudget(process.cwd(), limits.project, limits.period)}`));
+      } else {
+        console.log(chalk.dim("\n  No limits set yet. Add one with: kerf guard limits --daily <usd> (or --project, --session)"));
+      }
+
       console.log(chalk.bold("\n  Recommended settings for your setup:"));
       console.log(chalk.dim('  Add to .claude/settings.json or ~/.claude/settings.json:'));
       console.log(chalk.dim(JSON.stringify({
@@ -126,6 +188,6 @@ export function registerInitCommand(program: Command): void {
         },
       }, null, 4).split("\n").map(l => "    " + l).join("\n")));
 
-      console.log(chalk.bold.cyan("\n  Run 'kerf-cli watch' to start the live dashboard!\n"));
+      console.log(chalk.bold.cyan("\n  Done. Check where you are any time with: kerf status\n"));
     });
 }

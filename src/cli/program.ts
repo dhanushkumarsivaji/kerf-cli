@@ -15,7 +15,14 @@ import { registerPricingCommand } from "./commands/pricing.js";
 import { registerHookCommand } from "./commands/hook.js";
 import { registerGuardCommand } from "./commands/guard.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
+import { registerStatusCommand } from "./commands/status.js";
 import { REMOVED_COMMANDS, registerRemovedCommands } from "./removed.js";
+
+/** The six commands on the main help screen, in order. */
+export const MAIN_COMMANDS = ["init", "guard", "status", "report", "ci", "doctor"] as const;
+
+/** Names merged into the main commands in 4.0: hidden aliases that print a notice. */
+export const ALIAS_COMMANDS = ["budget", "summary", "sessions"] as const;
 
 /**
  * Commands kept out of the main help screen. They all still work and
@@ -33,12 +40,14 @@ export function buildProgram(version: string): Command {
 
   registerInitCommand(program);
   registerGuardCommand(program);
-  registerBudgetCommand(program);
-  registerSummaryCommand(program);
-  registerSessionsCommand(program);
+  registerStatusCommand(program);
   registerReportCommand(program);
   registerCiCommand(program);
   registerDoctorCommand(program);
+
+  registerBudgetCommand(program);
+  registerSummaryCommand(program);
+  registerSessionsCommand(program);
 
   registerQueryCommand(program);
   registerMcpCommand(program);
@@ -51,15 +60,15 @@ export function buildProgram(version: string): Command {
 
   registerRemovedCommands(program);
 
-  const hidden = new Set<string>([...ADVANCED_COMMANDS, ...Object.keys(REMOVED_COMMANDS)]);
+  const hidden = new Set<string>([...ADVANCED_COMMANDS, ...ALIAS_COMMANDS, ...Object.keys(REMOVED_COMMANDS)]);
   program.configureHelp({
     visibleCommands: (cmd) => cmd.commands.filter((c) => !hidden.has(c.name())),
   });
   program.addHelpText("after", `\nAdvanced: ${ADVANCED_COMMANDS.join(", ")}. Run \`kerf help <command>\` for any of them.`);
 
-  // Bare `kerf`: show this period's spend.
+  // Bare `kerf` runs `kerf status`.
   program.action(async () => {
-    await program.commands.find((c) => c.name() === "summary")?.parseAsync([], { from: "user" });
+    await program.commands.find((c) => c.name() === "status")?.parseAsync([], { from: "user" });
   });
   return program;
 }

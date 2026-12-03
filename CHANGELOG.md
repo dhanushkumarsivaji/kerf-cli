@@ -21,7 +21,19 @@ kerf 4.0 keeps the commands that help you stay within a budget or explain a bill
 | `kerf watch` | `kerf status`, or the status line (`kerf init`) |
 | `kerf dashboard` | `kerf report` |
 | MCP tool `kerf_efficiency` | removed; `kerf_summary`, `kerf_forecast`, `kerf_budget_status` and `kerf_query` remain |
+| `kerf budget set <usd> [-p period]` | `kerf guard limits --project <usd> --period <period>` (alias kept) |
+| `kerf budget show` | `kerf guard status` (alias kept; `--json` output unchanged) |
+| `kerf budget list` | `kerf guard list` (alias kept) |
+| `kerf budget remove` | `kerf guard limits --clear project` (alias kept) |
+| `kerf budget check` | `kerf guard status --check` (alias kept: same exit codes 0/2, silent with no limit) |
+| `kerf summary` | `kerf status` (alias kept); breakdowns and CSV move to `kerf report --by …` |
+| `kerf sessions [id]` | `kerf status --sessions` / `kerf status <id>` (alias kept) |
+| `kerf` with no command (was `watch`) | `kerf status` |
 
+- The main help shows six commands: `init`, `guard`, `status`, `report`, `ci`, `doctor`. Merged names (`budget`, `summary`, `sessions`) are hidden aliases that print a one-line notice on stderr, so `--json` output stays clean.
+- **kerf 3 hooks keep working.** kerf 3's PreToolUse hook ran `kerf budget check` on every tool call and its Stop hook parsed `kerf budget show --json`. Both keep their exit codes and JSON; `budget check` stays silent when no limit is set, never starts the price download, and prints its notice ("run `kerf init` to replace them") at most once a day.
+- `kerf init` now also sets up the status line (it keeps a status line that isn't kerf's unless you pass `--replace-statusline`; `--no-statusline` skips it) and takes limits: `--session <usd>`, `--daily <usd>`, `--project <usd> --period <period>`. Setting a limit also installs the PreToolUse hook that enforces it.
+- New `kerf status`: spend for the period, every limit with its source label, recent sessions (native-only ones marked), and the run-rate projection; `--sessions` lists sessions, `kerf status <id>` shows one. It reads new session logs first.
 - Advanced commands (`query`, `mcp`, `pricing`, `import`, `sync`, `statusline`, `hook`, `monitor`) no longer appear on the main help screen. They work as before; `kerf help <command>` documents each.
 - Runtime dependencies `glob`, `ink`, `react` and `chokidar` are gone: 6 direct dependencies instead of 10, 147 installed packages (28.2 MB) instead of 196 (37.4 MB). The npm package is 437 kB unpacked instead of 1.5 MB (the dashboard screenshot is gone too).
 - The `context` section of `~/.kerf/config.json` (context-window estimates for `audit` and `watch`) is no longer read.

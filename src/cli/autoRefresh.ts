@@ -15,7 +15,8 @@ import {
  * line, the MCP server, `kerf pricing` (which downloads on demand itself) and the
  * stubs of removed commands.
  */
-const NO_REFRESH_COMMANDS = new Set(["hook", "statusline", "mcp", "pricing", ...Object.keys(REMOVED_COMMANDS)]);
+// `budget`: kerf 3 hooks run `kerf budget check` on every tool call; never download there.
+const NO_REFRESH_COMMANDS = new Set(["hook", "statusline", "mcp", "pricing", "budget", ...Object.keys(REMOVED_COMMANDS)]);
 
 export function commandAllowsRefresh(topLevelCommand: string): boolean {
   return !NO_REFRESH_COMMANDS.has(topLevelCommand);

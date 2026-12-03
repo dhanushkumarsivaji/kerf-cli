@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Command } from "commander";
 import { runCli } from "../src/cli/run.js";
 import { exitCli, isCliExit } from "../src/cli/exit.js";
-import { registerBudgetCommand } from "../src/cli/commands/budget.js";
+import { registerStatusCommand } from "../src/cli/commands/status.js";
 import { writeFileAtomic, writeJsonAtomic } from "../src/core/atomicWrite.js";
 import { getPricingSources, loadPricingTable, getBundledPricing } from "../src/pricing/registry.js";
 import { readRefreshState, type RefreshPaths } from "../src/pricing/autoRefresh.js";
@@ -60,11 +60,11 @@ describe("one exit path (exitCli) waits for a refresh in progress", () => {
     const p = paths();
     const f = slowFetch(300);
     const program = new Command().exitOverride();
-    registerBudgetCommand(program);
+    registerStatusCommand(program);
     const lines: string[] = [];
     const started = Date.now();
-    // `budget set abc` fails validation at once and calls exitCli(1).
-    const result = await runCli(program, ["node", "kerf", "budget", "set", "abc"], {
+    // `status --period bogus` fails validation at once and calls exitCli(1).
+    const result = await runCli(program, ["node", "kerf", "status", "--period", "bogus"], {
       paths: p,
       bundled: BUNDLED,
       env: {},

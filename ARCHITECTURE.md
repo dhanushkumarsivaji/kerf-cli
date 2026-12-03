@@ -42,8 +42,11 @@ kerf-cli/
 │   │   ├── program.ts          # Command tree, main help (advanced commands hidden)
 │   │   ├── removed.ts          # Stubs for commands removed in 4.0
 │   │   ├── run.ts / exit.ts    # One exit path; waits for the price refresh
-│   │   └── commands/           # init, guard, budget, summary, sessions, report, ci, doctor,
-│   │                           # query, mcp, pricing, import, sync, statusline, hook, monitor
+│   │   ├── notices.ts          # One-line notices for merged names (budget check: once a day)
+│   │   ├── format.ts           # Shared table and time formatting
+│   │   └── commands/           # main: init, guard, status, report, ci, doctor
+│   │                           # aliases: budget (-> guard), summary and sessions (-> status)
+│   │                           # advanced: query, mcp, pricing, import, sync, statusline, hook, monitor
 │   ├── pricing/                # prices.json snapshot, registry, update (LiteLLM), autoRefresh, pending
 │   ├── core/                   # parser, ingest, costCalculator, forecaster, anomalyDetector,
 │   │                           # cacheHealthMonitor, alerts, budgetManager, config, paths, sqlGuard
@@ -88,6 +91,12 @@ const cost = (tokens * pricePerMillion) / 1_000_000;
 ### JSONL message deduplication
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
+
+### The 4.0 command surface
+
+`src/cli/program.ts` registers every command and overrides commander's `visibleCommands`, so the main help lists only `MAIN_COMMANDS`. Aliases (`budget`, `summary`, `sessions`) delegate to the new code (`guard.ts` exports `checkLimits`, `setProjectBudget`, `printProjectBudgets`, `projectBudgetStatus`; `status.ts` exports `runStatus`, `periodTotals`, `periodFilter`) and print a notice from `notices.ts` on stderr.
+
+**kerf 3 hook compatibility.** kerf 3's PreToolUse hook script ran `kerf budget check 2>&1; exit $?` and its Stop hook ran `kerf budget show --json 2>/dev/null`. So `budget check` keeps exit 0/2, prints nothing when no limit is set, shows its notice at most once per local day (`~/.kerf/notices.json`), and `budget` is excluded from the automatic price refresh; `budget show --json` prints the unchanged `BudgetStatus` JSON. Tests in `tests/cliCommands.test.ts` run the built CLI as a process with a throwaway home folder to check this.
 
 ### Removed in 4.0
 
