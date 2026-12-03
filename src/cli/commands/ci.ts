@@ -9,6 +9,7 @@ import {
   renderCiMarkdown,
   type CiCostResult,
 } from "../../core/ciReporter.js";
+import { exitCli } from "../exit.js";
 
 /** Resolve the branch to attribute to: CI env vars first, then local git. */
 export function detectBranch(cwd: string): string | null {
@@ -96,7 +97,7 @@ export function registerCiCommand(program: Command): void {
       const max = parseFloat(opts.max);
       if (!Number.isFinite(max) || max < 0) {
         console.error(chalk.red(`--max must be a non-negative number, got: ${opts.max}`));
-        process.exit(2);
+        exitCli(2);
       }
       const { branch, project, since } = resolve(opts);
       const db = initDatabase();
@@ -122,7 +123,7 @@ export function registerCiCommand(program: Command): void {
             `✗ AI cost for ${label} is $${result.totalCostUsd.toFixed(2)}, over the $${max.toFixed(2)} limit.`,
           ),
         );
-        process.exit(1);
+        exitCli(1);
       }
       console.log(
         chalk.green(

@@ -3,6 +3,7 @@ import chalk from "chalk";
 import { BudgetManager } from "../../core/budgetManager.js";
 import { formatCost } from "../../core/costCalculator.js";
 import { describeLimit, evaluateGuard, projectSpend } from "../../guard/limits.js";
+import { exitCli } from "../exit.js";
 
 export function registerBudgetCommand(program: Command): void {
   const budget = program.command("budget").description("Per-project budget management");
@@ -19,7 +20,7 @@ export function registerBudgetCommand(program: Command): void {
 
       if (isNaN(amountNum) || amountNum <= 0) {
         console.log(chalk.red("Budget amount must be a positive number."));
-        process.exit(1);
+        exitCli(1);
       }
 
       manager.setBudget(projectPath, amountNum, opts.period);

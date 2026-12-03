@@ -3,6 +3,7 @@ import { render } from "ink";
 import { Command } from "commander";
 import { getActiveSessions } from "../../core/parser.js";
 import { Dashboard } from "../ui/Dashboard.js";
+import { exitCli } from "../exit.js";
 
 export function registerWatchCommand(program: Command): void {
   program
@@ -31,14 +32,14 @@ export function registerWatchCommand(program: Command): void {
         console.log(
           "No active Claude Code session found. Start Claude Code and run 'kerf-cli watch' again.",
         );
-        process.exit(0);
+        exitCli(0);
       }
 
       if (!process.stdin.isTTY) {
         console.log(
           "kerf-cli watch requires an interactive terminal (TTY). Run it directly in a terminal tab, not piped.",
         );
-        process.exit(1);
+        exitCli(1);
       }
 
       const { waitUntilExit } = render(

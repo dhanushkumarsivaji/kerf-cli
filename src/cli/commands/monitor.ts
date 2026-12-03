@@ -5,6 +5,7 @@ import { detectAnomalies } from "../../core/anomalyDetector.js";
 import { AlertDispatcher } from "../../core/alerts.js";
 import { loadAlertConfig } from "../../core/config.js";
 import type { AlertChannel } from "../../core/alerts.js";
+import { exitCli } from "../exit.js";
 
 /** Sessions touched within this window are considered "active" and worth checking. */
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
@@ -21,7 +22,7 @@ export function registerMonitorCommand(program: Command): void {
       const severity = opts.severity as "warning" | "critical" | undefined;
       if (severity && severity !== "warning" && severity !== "critical") {
         console.error(chalk.red(`Invalid severity: ${severity}. Use warning|critical.`));
-        process.exit(1);
+        exitCli(1);
       }
 
       // Persisted config is the base; CLI flags override it for this run.

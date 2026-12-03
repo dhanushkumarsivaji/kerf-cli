@@ -12,6 +12,7 @@ import { analyzeCacheUsage } from "../../core/cacheAnalyzer.js";
 import { analyzeCacheHealth } from "../../core/cacheHealthMonitor.js";
 import { detectAnomalies } from "../../core/anomalyDetector.js";
 import type { ParsedMessage } from "../../types/jsonl.js";
+import { exitCli } from "../exit.js";
 
 export function registerReportCommand(program: Command): void {
   program
@@ -32,7 +33,7 @@ export function registerReportCommand(program: Command): void {
         if (opts.project) {
           console.error(`No Claude Code sessions found for project: ${opts.project}`);
           console.error(`Looked in: ~/.claude/projects/${opts.project.replace(/\//g, "-")}/`);
-          process.exit(1);
+          exitCli(1);
         }
         console.log("No session data found. Start using Claude Code to generate data.");
         return;

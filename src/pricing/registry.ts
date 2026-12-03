@@ -32,7 +32,11 @@ interface PricingTable {
   asOf: string;
   overridePath: string | null;
   cache: CacheInfo | null;
+  sources: Record<string, PriceSource>;
 }
+
+/** Which layer a model's price comes from. */
+export type PriceSource = "override" | "downloaded" | "bundled";
 
 /** Downloaded prices in effect (null when none apply). */
 export interface CacheInfo {
@@ -167,6 +171,11 @@ export function loadPricingTable(opts: { overridePath?: string | null; cachePath
   const override = overridePath ? loadOverride(overridePath) : null;
   table = {
     models: { ...base.models, ...cacheModels, ...(override?.models ?? {}) },
+    sources: {
+      ...Object.fromEntries(Object.keys(base.models).map((id) => [id, "bundled" as const])),
+      ...Object.fromEntries(Object.keys(cacheModels).map((id) => [id, "downloaded" as const])),
+      ...Object.fromEntries(Object.keys(override?.models ?? {}).map((id) => [id, "override" as const])),
+    },
     aliases: { ...(base.aliases ?? {}), ...(override?.aliases ?? {}) },
     asOf: override?.asOf ?? base.asOf,
     overridePath: override ? overridePath : null,
@@ -187,6 +196,11 @@ export function getBundledPricing(): PricingFile {
 }
 
 /** All priced models (bundled + override), keyed by base id. */
+/** Which layer each priced model comes from (override, downloaded, bundled). */
+export function getPricingSources(): Record<string, PriceSource> {
+  return getTable().sources;
+}
+
 export function getPricingModels(): PricingConfig {
   return getTable().models;
 }

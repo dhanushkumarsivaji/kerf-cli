@@ -754,7 +754,8 @@ kerf ships with a price list for current Claude, OpenAI and Gemini models, taken
 - **Checked before use.** kerf ignores a download that is not valid JSON, is over 20 MB, or prices fewer than 80% of the models kerf knows. A price that moves by more than 5x keeps its old value, and kerf warns, naming the model. When offline, or behind a proxy that Node's `fetch` cannot use (Node ignores `HTTP_PROXY`), kerf keeps the last good download or the bundled prices.
 - **Turn it off** with `KERF_PRICING_AUTO_REFRESH=0`, or in `~/.kerf/config.json`: `{"pricing": {"autoRefresh": false}}`. It is also skipped when `CI=true`.
 - **Order of precedence:** your `~/.kerf/pricing.json` overrides come first, then the downloaded prices, then the bundled list. Downloaded prices older than the bundled list only add models; they never replace newer bundled prices.
-- `kerf doctor` shows the bundled price date, when prices were last downloaded, whether auto-refresh is on, and any price kept because of a 5x change.
+- `kerf doctor` shows the bundled price date, when prices were last downloaded, whether auto-refresh is on, and any price kept because of a 5x change. `kerf pricing list` shows where each model's price comes from: `override`, `downloaded` or `bundled`.
+- A short command that starts a refresh waits for it to finish (at most 10 s) before exiting.
 
 You can also refresh by hand:
 

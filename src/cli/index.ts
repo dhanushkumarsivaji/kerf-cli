@@ -23,8 +23,7 @@ import { registerPricingCommand } from "./commands/pricing.js";
 import { registerHookCommand } from "./commands/hook.js";
 import { registerGuardCommand } from "./commands/guard.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
-import { commandAllowsRefresh, finishAutoRefresh } from "./autoRefresh.js";
-import { maybeStartAutoRefresh, type RefreshOutcome } from "../pricing/autoRefresh.js";
+import { runCli } from "./run.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -66,17 +65,9 @@ program.action(async () => {
   await program.commands.find((c) => c.name() === "watch")?.parseAsync([], { from: "user" });
 });
 
-// Automatic price refresh (src/pricing/autoRefresh.ts): started alongside the
-// command, at most once a day, never for the hook, status line or MCP server.
-let refresh: Promise<RefreshOutcome> | null = null;
-let refreshAllowed = false;
-program.hook("preAction", (_root, actionCommand) => {
-  if (refresh) return; // the default action re-enters via `watch`
-  let top = actionCommand;
-  while (top.parent && top.parent !== program) top = top.parent;
-  refreshAllowed = top === program || commandAllowsRefresh(top.name());
-  if (refreshAllowed) refresh = maybeStartAutoRefresh();
-});
-
-await program.parseAsync();
-if (refreshAllowed) await finishAutoRefresh(refresh);
+// Run the command with the automatic price refresh around it (src/cli/run.ts).
+// Commands end through exitCli(), so a short command still waits for a
+// download that is in progress (bounded by its timeout) before exiting.
+const result = await runCli(program);
+if (result.forced) process.exit(result.code);
+process.exitCode = result.code;

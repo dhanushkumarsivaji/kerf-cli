@@ -5,6 +5,7 @@ import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
 import { formatCost, formatTokens } from "../../core/costCalculator.js";
 import { forecastSpend } from "../../core/forecaster.js";
+import { exitCli } from "../exit.js";
 
 type Period = "today" | "week" | "month" | "all";
 
@@ -74,7 +75,7 @@ export function registerSummaryCommand(program: Command): void {
       const period = (opts.period as Period) ?? "today";
       if (!["today", "week", "month", "all"].includes(period)) {
         console.error(chalk.red(`Invalid period: ${period}. Use today|week|month|all.`));
-        process.exit(1);
+        exitCli(1);
       }
 
       const db = initDatabase();

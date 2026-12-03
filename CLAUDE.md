@@ -22,6 +22,7 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - ESM modules only (type: module in package.json)
 - Prefer named exports over default exports
 - Error messages must be actionable (tell user what to do)
+- CLI commands end with exitCli(code) from src/cli/exit.ts, never process.exit() (except Ctrl+C handlers), so the price refresh can finish
 
 ## Key Paths
 - JSONL logs: ~/.claude/projects/<encoded-path>/<session>.jsonl

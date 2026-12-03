@@ -13,6 +13,7 @@ import {
   EXTERNAL_ADDITIONS_PATH,
 } from "../../adapters/external.js";
 import { readFileSync, existsSync } from "node:fs";
+import { exitCli } from "../exit.js";
 
 export function registerImportCommand(program: Command): void {
   program
@@ -100,7 +101,7 @@ function importExternal(opts: { external: string | boolean; dryRun?: boolean }):
     } catch (err) {
       console.error(chalk.red(`  Failed to parse ${path}:`));
       console.error("  " + (err as Error).message);
-      process.exit(1);
+      exitCli(1);
     }
     const msgs = sessions.reduce((n, s) => n + s.session.messages.length, 0);
     console.log(chalk.yellow("  (dry run — no data written)\n"));

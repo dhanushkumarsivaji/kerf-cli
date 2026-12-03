@@ -6,6 +6,7 @@ import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
 import { getAdapters, getAllAdapterIds } from "../../adapters/registry.js";
 import type { ToolId } from "../../adapters/types.js";
+import { exitCli } from "../exit.js";
 
 export function registerSyncCommand(program: Command): void {
   program
@@ -21,7 +22,7 @@ export function registerSyncCommand(program: Command): void {
           console.error(
             chalk.red(`Unknown tool: ${opts.tool}. Known tools: ${valid.join(", ")}`),
           );
-          process.exit(1);
+          exitCli(1);
         }
         filter = [opts.tool as ToolId];
       }
@@ -85,7 +86,7 @@ export function registerSyncCommand(program: Command): void {
       } catch (err) {
         if (spinner) spinner.fail("Sync failed");
         console.error(err);
-        process.exit(1);
+        exitCli(1);
       } finally {
         db.close();
       }

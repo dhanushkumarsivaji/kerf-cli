@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
 import { formatCost, formatTokens } from "../../core/costCalculator.js";
+import { exitCli } from "../exit.js";
 
 interface SessionMetaRow {
   session_id: string;
@@ -145,7 +146,7 @@ function showSessionList(db: import("better-sqlite3").Database, opts: { limit: s
   const limit = parseInt(opts.limit, 10);
   if (isNaN(limit) || limit <= 0) {
     console.error(chalk.red("--limit must be a positive integer"));
-    process.exit(1);
+    exitCli(1);
   }
 
   const where: string[] = [];
@@ -229,7 +230,7 @@ function showSessionDetail(db: import("better-sqlite3").Database, sessionId: str
   if (!meta) {
     console.error(chalk.red(`Session not found: ${sessionId}`));
     console.error("Run kerf sync first, or check the session id.");
-    process.exit(1);
+    exitCli(1);
   }
 
   const messages = db

@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { writeJsonAtomic } from "../core/atomicWrite.js";
 import {
   KERF_CONFIG_FILE,
   KERF_PRICING_CACHE,
@@ -103,13 +103,6 @@ function readJson<T>(path: string, fallback: T): T {
   } catch {
     return fallback;
   }
-}
-
-function writeJsonAtomic(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n");
-  renameSync(tmp, path);
 }
 
 export function readRefreshState(path: string = KERF_PRICING_STATE): RefreshState {

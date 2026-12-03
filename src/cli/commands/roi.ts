@@ -4,6 +4,7 @@ import { execSync } from "node:child_process";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
+import { exitCli } from "../exit.js";
 
 type Period = "week" | "month" | "all";
 
@@ -55,7 +56,7 @@ export function registerRoiCommand(program: Command): void {
       const period = opts.period as Period;
       if (!["week", "month", "all"].includes(period)) {
         console.error(chalk.red(`Invalid period: ${period}. Use week|month|all.`));
-        process.exit(1);
+        exitCli(1);
       }
       const cwd = process.cwd();
       const project = opts.project ?? cwd;

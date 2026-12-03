@@ -4,6 +4,7 @@ import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
 import { forecastSpend } from "../../core/forecaster.js";
+import { exitCli } from "../exit.js";
 
 function fmt(n: number): string {
   return `$${n.toFixed(2)}`;
@@ -20,7 +21,7 @@ export function registerForecastCommand(program: Command): void {
       const period = opts.period as "week" | "month";
       if (period !== "week" && period !== "month") {
         console.error(chalk.red(`Invalid period: ${period}. Use week|month.`));
-        process.exit(1);
+        exitCli(1);
       }
 
       const db = initDatabase();

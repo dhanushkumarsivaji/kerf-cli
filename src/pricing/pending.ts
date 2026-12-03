@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { writeJsonAtomic } from "../core/atomicWrite.js";
 import { KERF_UNKNOWN_PENDING } from "../core/paths.js";
 
 /**
@@ -26,10 +26,7 @@ export function recordPendingUnknown(models: string[], path: string = KERF_UNKNO
   const fresh = models.filter((m) => !map[m]);
   if (fresh.length === 0) return;
   for (const m of fresh) map[m] = now.toISOString();
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify({ models: map }, null, 2) + "\n");
-  renameSync(tmp, path);
+  writeJsonAtomic(path, { models: map });
 }
 
 export function readPendingUnknown(path: string = KERF_UNKNOWN_PENDING): string[] {

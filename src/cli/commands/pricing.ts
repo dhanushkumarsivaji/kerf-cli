@@ -8,6 +8,7 @@ import {
   getBundledPricing,
   getPricingInfo,
   getPricingModels,
+  getPricingSources,
   isKnownModel,
   loadPricingTable,
   normalizeModelId,
@@ -51,7 +52,7 @@ export function registerPricingCommand(program: Command): void {
       const models = getPricingModels();
       const info = getPricingInfo();
       if (opts.json) {
-        console.log(JSON.stringify({ ...info, models }, null, 2));
+        console.log(JSON.stringify({ ...info, models, sources: getPricingSources() }, null, 2));
         return;
       }
       console.log(chalk.bold.cyan(`\n  kerf pricing — USD per million tokens (bundled prices as of ${info.bundledAsOf})\n`));
@@ -62,15 +63,16 @@ export function registerPricingCommand(program: Command): void {
       if (info.cache || info.overridePath) console.log();
       console.log(
         chalk.dim(
-          `  ${"model".padEnd(26)}${"input".padStart(9)}${"output".padStart(9)}${"cache rd".padStart(10)}${"cache wr".padStart(10)}`,
+          `  ${"model".padEnd(26)}${"input".padStart(9)}${"output".padStart(9)}${"cache rd".padStart(10)}${"cache wr".padStart(10)}  ${"source".padEnd(10)}`,
         ),
       );
+      const sources = getPricingSources();
       for (const [id, p] of Object.entries(models).sort(([a], [b]) => a.localeCompare(b))) {
         const extra = [p.longContext ? `>${p.longContext.aboveInputTokens / 1000}K tier` : "", p.schedule ? "scheduled change" : ""]
           .filter(Boolean)
           .join(", ");
         console.log(
-          `  ${id.padEnd(26)}${String(p.input).padStart(9)}${String(p.output).padStart(9)}${String(p.cacheRead).padStart(10)}${String(p.cacheCreation).padStart(10)}${extra ? chalk.dim("  " + extra) : ""}`,
+          `  ${id.padEnd(26)}${String(p.input).padStart(9)}${String(p.output).padStart(9)}${String(p.cacheRead).padStart(10)}${String(p.cacheCreation).padStart(10)}  ${(sources[id] ?? "bundled").padEnd(10)}${extra ? chalk.dim("  " + extra) : ""}`,
         );
       }
       console.log();
