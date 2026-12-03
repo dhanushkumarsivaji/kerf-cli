@@ -667,6 +667,19 @@ Example output:
 
 ---
 
+### Keeping prices accurate
+
+kerf ships with a price list for current Claude, OpenAI and Gemini models, taken from each provider's official pricing page (see `kerf pricing list`). Prices change, and new models appear, so:
+
+```bash
+kerf pricing update --dry-run   # see what changed (downloads LiteLLM's public price list)
+kerf pricing update             # save the new prices to ~/.kerf/pricing.json
+kerf pricing unknown            # models in your data that kerf cannot price
+kerf pricing reprice            # re-cost messages that were stored at $0
+```
+
+kerf **never guesses** a price. A model it does not know is counted as **$0** and kerf prints a warning with the model name; `kerf doctor` lists these models too. Add them with `kerf pricing update --all`, or by hand in `~/.kerf/pricing.json` (same format as `kerf pricing list --json`).
+
 ### Tools for teams and CI/CD
 
 ---
@@ -923,6 +936,10 @@ kerf report --period week
 | `kerf ci report` | Report branch AI cost as Markdown or JSON |
 | `kerf ci gate --max <$>` | Fail CI/build when branch cost is too high |
 | `kerf roi` | Spend vs commits/merges (exploratory) |
+| `kerf pricing list` | Show the price used for each model |
+| `kerf pricing update` | Refresh prices from the LiteLLM public price list |
+| `kerf pricing unknown` | List models in your data that have no price |
+| `kerf pricing reprice` | Re-cost stored messages after adding prices |
 
 **Flags that work on most commands:**
 - `--json` — machine-readable JSON output
@@ -954,6 +971,7 @@ kerf report --period week
 ~/.kerf/
 ├── kerf.db                          ← The analytics database (all your cost data)
 ├── config.json                      ← Alert settings (channels, severity, webhook URL)
+├── pricing.json                     ← Optional: price overrides (written by kerf pricing update)
 ├── external-additions.json          ← Optional: manually import Cursor/Copilot/etc. data
 ├── otel-sources.json                ← Optional: OpenTelemetry log file sources
 ├── session-log.jsonl                ← Hook event log (written by the notification hook)

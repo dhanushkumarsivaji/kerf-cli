@@ -12,6 +12,7 @@ import {
   CLAUDE_SETTINGS_GLOBAL,
 } from "../../core/config.js";
 import { getAdapters } from "../../adapters/registry.js";
+import { isKnownModel } from "../../pricing/registry.js";
 
 type Status = "ok" | "fail" | "warn";
 
@@ -145,6 +146,28 @@ function runChecks(): Check[] {
       message: `Failed to query schema: ${(err as Error).message}`,
       fix: "kerf init",
     });
+  }
+
+  // 4b. Every model seen in the database has a price
+  if (db) {
+    try {
+      const rows = db
+        .prepare("SELECT model, COUNT(*) as n FROM messages GROUP BY model")
+        .all() as Array<{ model: string; n: number }>;
+      const unknown = rows.filter((r) => !isKnownModel(r.model));
+      if (unknown.length === 0) {
+        checks.push({ name: "All models priced", status: "ok", message: `${rows.length} model(s) seen` });
+      } else {
+        checks.push({
+          name: "All models priced",
+          status: "warn",
+          message: `no price for: ${unknown.map((u) => `${u.model} (${u.n} msgs)`).join(", ")}; counted as $0`,
+          fix: "kerf pricing update --all && kerf pricing reprice",
+        });
+      }
+    } catch {
+      // messages table missing: reported by the schema check above
+    }
   }
 
   // 5. Hooks installed in ~/.claude/settings.json

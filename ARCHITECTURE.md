@@ -77,10 +77,11 @@ kerf-cli/
 │   │       ├── ContextBar.tsx  # Context window fill bar
 │   │       ├── BudgetAlert.tsx # Budget threshold warnings
 │   │       └── EstimateCard.tsx# Pre-flight estimate display
+│   ├── pricing/                # prices.json snapshot, registry (lookup), update (LiteLLM)
 │   ├── core/                   # Business logic
 │   │   ├── parser.ts           # Claude Code JSONL parser
 │   │   ├── ingest.ts           # Adapter-driven SQLite ingest (writeSession)
-│   │   ├── costCalculator.ts   # Per-model pricing (Claude, OpenAI, Gemini)
+│   │   ├── costCalculator.ts   # Cost math (rates come from src/pricing/)
 │   │   ├── tokenCounter.ts     # Token counting + context overhead
 │   │   ├── estimator.ts        # Pre-flight cost estimation
 │   │   ├── forecaster.ts       # Week/month spend projection
@@ -208,18 +209,22 @@ CLAUDE.md → claudeMdLinter.ts → section analysis + attention scoring
 
 ## Model Pricing
 
-Per-million-token USD rates live in `MODEL_PRICING` (`src/core/costCalculator.ts`). `resolveModelPricing` matches by exact name, then by prefix (so `gpt-5.4` → `gpt-5`), falling back to Sonnet. **Verify provider rates before each release** — they change.
+Rates are data, not code. The bundled snapshot is `src/pricing/prices.json` (USD per million tokens, with the source URL and `asOf` date). `src/pricing/registry.ts` loads it and overlays `~/.kerf/pricing.json` when present (written by `kerf pricing update`, or by hand).
 
-| Model | Input | Output | Cache Read | Cache Creation |
-|-------|-------|--------|------------|----------------|
-| Sonnet 4 | $3/M | $15/M | $0.30/M | $3.75/M |
-| Opus 4 | $15/M | $75/M | $1.50/M | $18.75/M |
-| Haiku 4 | $0.80/M | $4/M | $0.08/M | $1.00/M |
-| gpt-5 / gpt-5-codex | $1.25/M | $10/M | $0.125/M | $1.25/M |
-| gpt-5-mini | $0.25/M | $2/M | $0.025/M | $0.25/M |
-| o4-mini | $1.10/M | $4.40/M | $0.275/M | $1.10/M |
-| gemini-2.5-pro | $1.25/M | $10/M | $0.125/M | $1.25/M |
-| gemini-2.5-flash | $0.30/M | $2.50/M | $0.03/M | $0.30/M |
+**Lookup rules** (`lookupModelPricing` / `resolveModelPricing`):
+
+1. Aliases (`opus`, `sonnet`, `haiku`, `fable`) map to the current model ids.
+2. Exact match on the lower-cased id.
+3. Exact match after `normalizeModelId` strips *only* known wrappers: provider prefixes (`anthropic/`, `openai/`, `gemini/`, `models/`), Bedrock region prefixes and `-vN:M`, Claude Code's `[1m]`, Vertex `@YYYYMMDD`, Anthropic `-YYYYMMDD` and OpenAI `-YYYY-MM-DD` snapshot dates.
+4. Otherwise the model is **unknown**: zero rates, `unknown: true`, a one-time stderr warning naming the model, and it is listed by `kerf doctor` and `kerf pricing unknown`.
+
+There is no prefix matching, so a newer model (`claude-opus-4-5`, `gpt-5.4`) can never pick up an older model's price (`claude-opus-4`, `gpt-5`). `tests/pricing.test.ts` enforces this for every bundled id.
+
+**Rate selection** (`selectRates`): a `schedule` entry replaces base rates for messages dated on/after its `from` date; a `longContext` tier replaces the whole request's rates when prompt tokens (input + cache read + cache write) exceed `aboveInputTokens` (Haiku 5.5 above 100K, OpenAI above 272K, Gemini Pro above 200K). 1-hour (Anthropic) / 12-hour (OpenAI) cache writes use `cacheCreation1h` when the log reports the split (`usage.cache_creation.ephemeral_1h_input_tokens`).
+
+**Refreshing:** `kerf pricing update` downloads LiteLLM's MIT-licensed `model_prices_and_context_window.json`, converts per-token to per-million, and updates only models kerf already prices (`--all` adds the rest). It keeps kerf's long-context tiers and schedules, skips any rate that moves more than 5x, and writes only entries that differ from the bundle. `kerf pricing reprice` then re-costs stored $0 rows whose model is now known.
+
+**Before each release** re-check `prices.json` against the official pages listed in its `sources` field.
 
 OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters split that into uncached input + `cache_read` so cost math matches each provider's billing.
 
@@ -234,6 +239,7 @@ OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters spl
 | `.mcp.json` / `~/.claude.json` | MCP server configurations |
 | `~/.kerf/kerf.db` | SQLite database (budgets, usage; `tool`-tagged) |
 | `~/.kerf/config.json` | Alert configuration |
+| `~/.kerf/pricing.json` | Optional price overrides (`kerf pricing update`) |
 | `~/.kerf/external-additions.json` | External usage import (Cursor/Copilot/…) |
 | `~/.kerf/otel-sources.json` | OpenTelemetry log source mapping |
 | `~/.kerf/session-log.jsonl` | kerf-cli hook event log |

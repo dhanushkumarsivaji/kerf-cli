@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed — accurate model prices (Task 1)
+- Prices moved out of code into `src/pricing/prices.json`, checked against the official Anthropic, OpenAI and Google pricing pages on 2026-12-02. Adds every current Claude model (Opus/Sonnet/Haiku 4.x–5.5, Fable, Mythos), GPT-5.x, GPT-6.x and current Gemini models, with Haiku 5.5 / OpenAI / Gemini Pro long-context tiers, Anthropic 1-hour and OpenAI 12-hour cache-write rates, and Gemini's scheduled 2027-01-01 price change.
+- **Unknown models are no longer priced as Sonnet 4.** They count as $0, print a warning naming the model, and appear in `kerf doctor`.
+- **No prefix matching.** `gpt-5.4` used to be priced as `gpt-5`, and `claude-opus-4-5` could match `claude-opus-4`. Only exact ids and known snapshot/provider wrappers now match.
+- The `opus`, `sonnet` and `haiku` aliases now mean Opus 5.5, Sonnet 5.5 and Haiku 5.5. `kerf estimate` and `kerf efficiency` numbers change accordingly.
+- Removed prices for models no longer on the official pages (`gpt-5-codex`, `o4-mini`, `gemini-2.5-pro`, `gemini-2.5-flash`, and the non-existent `claude-haiku-4-20250514`).
+- `tokenCounter` now calls count_tokens with `claude-sonnet-5-5` (Sonnet 4 is retired).
+
+### Added
+- `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
+- `kerf doctor` check: "All models priced".
+
 ## [3.3.1] - 2026-06-02
 
 ### Fixed

@@ -25,6 +25,7 @@ export const CLAUDE_SETTINGS_GLOBAL = join(homedir(), ".claude", "settings.json"
 export const KERF_DB_PATH = join(homedir(), ".kerf", "kerf.db");
 export const KERF_SESSION_LOG = join(homedir(), ".kerf", "session-log.jsonl");
 export const KERF_CONFIG_PATH = join(homedir(), ".kerf", "config.json");
+export { KERF_PRICING_PATH } from "./paths.js";
 
 export function getConfig(): KerfConfig {
   return { ...DEFAULT_CONFIG };

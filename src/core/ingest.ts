@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { calculateMessageCost } from "./costCalculator.js";
+import { isKnownModel } from "../pricing/registry.js";
 import { getAdapters } from "../adapters/registry.js";
 import type { IngestAdapter, AdapterSessionFile, ToolId } from "../adapters/types.js";
 import type { ParsedSession } from "../types/jsonl.js";
@@ -174,8 +175,13 @@ export class IngestService {
     });
 
     const newMessages = insertAll();
+    this.refreshSessionMeta(session.sessionId);
+    return newMessages;
+  }
 
-    const agg = this.getSessionAggregate.get(session.sessionId) as
+  /** Recompute a session's sessions_meta row from its messages. */
+  private refreshSessionMeta(sessionId: string): void {
+    const agg = this.getSessionAggregate.get(sessionId) as
       | {
           first_message_at: string;
           last_message_at: string;
@@ -193,7 +199,7 @@ export class IngestService {
 
     if (agg) {
       this.upsertSessionMeta.run(
-        session.sessionId,
+        sessionId,
         agg.project_path,
         agg.first_message_at,
         agg.last_message_at,
@@ -207,8 +213,65 @@ export class IngestService {
         agg.tool,
       );
     }
+  }
 
-    return newMessages;
+  /**
+   * Re-price messages that were stored at $0 because their model had no known
+   * price at ingest time (for example after `kerf pricing update`). Only rows
+   * with tokens and a now-known model are touched; session and daily totals
+   * are recomputed for the affected sessions and dates.
+   */
+  repriceUnpriced(): { messages: number; sessions: number } {
+    const rows = this.db
+      .prepare(
+        `SELECT id, session_id, model, timestamp, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens
+         FROM messages
+         WHERE cost_usd = 0
+           AND (input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0`,
+      )
+      .all() as Array<{
+      id: number;
+      session_id: string;
+      model: string;
+      timestamp: string;
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      cache_creation_tokens: number;
+    }>;
+    const update = this.db.prepare(`UPDATE messages SET cost_usd = ? WHERE id = ?`);
+    const sessions = new Set<string>();
+    let earliest: string | null = null;
+    let count = 0;
+    const run = this.db.transaction(() => {
+      for (const r of rows) {
+        if (!isKnownModel(r.model)) continue;
+        const cost = calculateMessageCost({
+          id: String(r.id),
+          sessionId: r.session_id,
+          model: r.model,
+          timestamp: r.timestamp,
+          totalCostUsd: null,
+          usage: {
+            input_tokens: r.input_tokens,
+            output_tokens: r.output_tokens,
+            cache_read_input_tokens: r.cache_read_tokens,
+            cache_creation_input_tokens: r.cache_creation_tokens,
+          },
+        }).totalCost;
+        if (cost <= 0) continue;
+        update.run(cost, r.id);
+        sessions.add(r.session_id);
+        const day = r.timestamp.slice(0, 10);
+        if (earliest === null || day < earliest) earliest = day;
+        count++;
+      }
+      for (const id of sessions) this.refreshSessionMeta(id);
+    });
+    run();
+    if (earliest !== null) this.recomputeDailySummaries(earliest);
+    return { messages: count, sessions: sessions.size };
   }
 
   /**

@@ -101,8 +101,8 @@ export function analyzeModelDistribution(
   if (opusRow) {
     // Use the stored opus cost as actual; compute the sonnet equivalent
     // using the ratio of sonnet:opus pricing on the same token mix
-    const opusPricing = resolveModelPricing("claude-opus-4-20250514");
-    const sonnetPricing = resolveModelPricing("claude-sonnet-4-20250514");
+    const opusPricing = resolveModelPricing(opusRow.model);
+    const sonnetPricing = resolveModelPricing("sonnet");
     const MILLION = 1_000_000;
     const opusEquivalent =
       (opusRow.input * opusPricing.input) / MILLION +

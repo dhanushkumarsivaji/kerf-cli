@@ -21,7 +21,16 @@ const DEFAULT_USAGE: MessageUsage = {
 };
 
 function extractUsage(raw: RawJsonlMessage): Partial<MessageUsage> | null {
-  return raw.message?.usage ?? raw.usage ?? raw.delta?.usage ?? null;
+  const u = raw.message?.usage ?? raw.usage ?? raw.delta?.usage ?? null;
+  if (!u) return null;
+  const oneHour = u.cache_creation?.ephemeral_1h_input_tokens;
+  return oneHour ? { ...u, cache_creation_1h_input_tokens: oneHour } : u;
+}
+
+/** MAX-merge the optional 1-hour cache-write count across streaming chunks. */
+function merge1h(a: Partial<MessageUsage>, b?: Partial<MessageUsage>): { cache_creation_1h_input_tokens?: number } {
+  const v = Math.max(a.cache_creation_1h_input_tokens ?? 0, b?.cache_creation_1h_input_tokens ?? 0);
+  return v > 0 ? { cache_creation_1h_input_tokens: v } : {};
 }
 
 function extractMessageId(raw: RawJsonlMessage): string | null {
@@ -83,6 +92,7 @@ export function parseJsonlContent(content: string, sessionId: string): ParsedMes
         usage.cache_read_input_tokens ?? 0,
         existing?.usage.cache_read_input_tokens ?? 0,
       ),
+      ...merge1h(usage, existing?.usage),
     };
 
     messageMap.set(id, {
@@ -313,6 +323,7 @@ export function createStreamingParser(filePath: string): StreamingParser {
             usage.cache_read_input_tokens ?? 0,
             prev?.cache_read_input_tokens ?? 0,
           ),
+          ...merge1h(usage, prev),
         };
         usageState.set(id, mergedUsage);
 

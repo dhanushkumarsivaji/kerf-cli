@@ -19,6 +19,7 @@ import { registerDashboardCommand } from "./commands/dashboard.js";
 import { registerMcpCommand } from "./commands/mcp.js";
 import { registerCiCommand } from "./commands/ci.js";
 import { registerRoiCommand } from "./commands/roi.js";
+import { registerPricingCommand } from "./commands/pricing.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -50,6 +51,7 @@ registerDashboardCommand(program);
 registerMcpCommand(program);
 registerCiCommand(program);
 registerRoiCommand(program);
+registerPricingCommand(program);
 
 // Default to watch if no command given
 program.action(async () => {

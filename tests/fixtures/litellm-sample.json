@@ -1,0 +1,38 @@
+{
+  "sample_spec": { "input_cost_per_token": 0, "output_cost_per_token": 0, "litellm_provider": "one of the providers" },
+  "claude-opus-4-5": {
+    "litellm_provider": "anthropic", "mode": "chat",
+    "input_cost_per_token": 5e-06, "output_cost_per_token": 2.5e-05,
+    "cache_read_input_token_cost": 5e-07, "cache_creation_input_token_cost": 6.25e-06,
+    "cache_creation_input_token_cost_above_1hr": 1e-05
+  },
+  "claude-opus-4-5-20251101": {
+    "litellm_provider": "anthropic", "mode": "chat",
+    "input_cost_per_token": 9e-06, "output_cost_per_token": 9e-05
+  },
+  "gpt-5.4": {
+    "litellm_provider": "openai", "mode": "chat",
+    "input_cost_per_token": 3e-06, "output_cost_per_token": 1.5e-05, "cache_read_input_token_cost": 3e-07,
+    "input_cost_per_token_above_272k_tokens": 6e-06, "output_cost_per_token_above_272k_tokens": 2.25e-05
+  },
+  "gpt-5": {
+    "litellm_provider": "openai", "mode": "chat",
+    "input_cost_per_token": 1.25e-04, "output_cost_per_token": 1e-05
+  },
+  "gemini/gemini-3.6-flash": {
+    "litellm_provider": "gemini", "mode": "chat",
+    "input_cost_per_token": 1.5e-06, "output_cost_per_token": 7.5e-06
+  },
+  "gpt-9-preview": {
+    "litellm_provider": "openai", "mode": "chat",
+    "input_cost_per_token": 1e-06, "output_cost_per_token": 2e-06
+  },
+  "azure/gpt-5.4": {
+    "litellm_provider": "azure", "mode": "chat",
+    "input_cost_per_token": 1e-09, "output_cost_per_token": 1e-09
+  },
+  "text-embedding-9": {
+    "litellm_provider": "openai", "mode": "embedding",
+    "input_cost_per_token": 1e-08, "output_cost_per_token": 0
+  }
+}
