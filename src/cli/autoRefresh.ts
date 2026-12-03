@@ -19,7 +19,22 @@ export function commandAllowsRefresh(topLevelCommand: string): boolean {
   return !NO_REFRESH_COMMANDS.has(topLevelCommand);
 }
 
+/** Print a line when exiting waits this long for the price download. */
+export const WAIT_NOTICE_MS = 1000;
+
+/** Await the refresh; if it takes longer than `afterMs`, say why the command has not exited yet. */
+async function waitWithNotice<T>(p: Promise<T>, write: (line: string) => void, afterMs: number): Promise<T> {
+  const timer = setTimeout(() => write("kerf: finishing the daily price download before exiting (at most 10 s)..."), afterMs);
+  try {
+    return await p;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface FinishDeps extends RefreshDeps {
+  /** Tests shorten the wait notice delay. */
+  noticeAfterMs?: number;
   write?: (line: string) => void;
   /** Re-cost $0 messages after new prices arrive. Defaults to the kerf database. */
   reprice?: () => { messages: number; sessions: number } | null;
@@ -51,10 +66,10 @@ export async function finishAutoRefresh(started: Promise<RefreshOutcome> | null,
   try {
     const seen = getUnknownModels();
     if (seen.length > 0) recordPendingUnknown(seen, deps.paths?.pendingPath ?? KERF_UNKNOWN_PENDING);
-    let outcome = started ? await started : null;
+    let outcome = started ? await waitWithNotice(started, write, deps.noticeAfterMs ?? WAIT_NOTICE_MS) : null;
     if (!outcome && seen.length > 0) {
       const late = maybeStartAutoRefresh(deps, seen, write);
-      outcome = late ? await late : null;
+      outcome = late ? await waitWithNotice(late, write, deps.noticeAfterMs ?? WAIT_NOTICE_MS) : null;
     }
     if (!outcome) return null;
     for (const m of outcome.messages) write(m);

@@ -269,6 +269,13 @@ So the native figure includes sub-agents, and kerf's side must include them too:
 - `LimitStatus.source` is `"native"` or `"price table"`; ties go to native. `describeLimit()` appends it, so block reasons, soft-landing text, `kerf guard status` and `kerf budget check` all carry it.
 - `src/cli/index.ts` prunes files older than 7 days after normal commands.
 
+**Cross-check** (`src/guard/crossCheck.ts`):
+
+- The status line has both figures, so it calls `compareCosts()` when the native figure is at least `crossCheckMinUsd` (default $0.50) and the transcript exists. `diffPercent = |native − table| / native`, and anything above `crossCheckPercent` (default 5) is a mismatch.
+- Defaults come from the measurement above: with the same requests on both sides the figures were identical, and the only legitimate gap is auxiliary requests such as session titles (a fraction of a cent each), which are negligible above $0.50.
+- Results go to `~/.kerf/cross-check.json` as `last` plus `mismatches` per model. An unchanged OK result is rewritten at most once a minute.
+- `src/cli/index.ts` prints `takeCrossCheckWarnings()` after normal commands, once per model per week (`warned`). `kerf doctor` reports the last result and the past week's mismatches.
+
 One unexplained observation, noted because live limits depend on transcripts: two interactive sessions started from a script in a separate console window, with an initial prompt, never wrote their main transcript before they were stopped. Normal interactive sessions and `-p` runs wrote theirs as they went.
 
 ## Claude Code plugin
@@ -356,6 +363,7 @@ OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters spl
 | `~/.kerf/pricing-refresh.json` | Auto-refresh state (last attempt, ETag, notice shown) |
 | `~/.kerf/unknown-models.json` | Unknown models noted by the hook for the next refresh |
 | `~/.kerf/native/<session>.json` | Claude Code's own session cost, saved by the status line |
+| `~/.kerf/cross-check.json` | Last native vs price-table comparison and mismatches per model |
 | `~/.kerf/external-additions.json` | External usage import (Cursor/Copilot/…) |
 | `~/.kerf/otel-sources.json` | OpenTelemetry log source mapping |
 | `~/.kerf/session-log.jsonl` | kerf-cli hook event log |

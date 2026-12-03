@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: price cross-check
+- The status line compares Claude Code's own session cost with kerf's price-table cost for the same session, counting sub-agents on both sides. It does this once the session has cost at least $0.50 (`pricing.crossCheckMinUsd`). A gap over 5% (`pricing.crossCheckPercent`) adds `⚠` to the status line, and the next normal command warns, naming the model and both figures, once per model per week. The warning says plainly that both figures are estimates, not a bill. The check is skipped while the session's transcript does not exist yet.
+- New `kerf doctor` "Price cross-check" check: the last comparison, plus mismatches from the past week.
+- A command that waits more than about a second for the price download at exit now prints one line saying so.
+
 ### Added: Claude Code's own cost for live limits
 - `kerf statusline` saves Claude Code's own session cost (`cost.total_cost_usd` from the status line input) to `~/.kerf/native/<session>.json`, because hooks do not receive it. Unchanged figures are not rewritten; files older than 7 days are pruned by normal commands.
 - The session limit uses the larger of that "native" figure and kerf's price-table figure, so it can only trigger earlier. Every live figure is labelled with its source: `native` or `price table`. Examples: `kerf $3.20 / $5.00 session (64%) · native` in the status line, and `$5.40 of $5.00 session limit (108%, native)` in block messages, `kerf guard status` and `kerf budget check`. JSON output has `source`, plus `nativeUsd` and `tableUsd` for the session limit.

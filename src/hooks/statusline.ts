@@ -1,6 +1,9 @@
 import { evaluateGuard, formatUsd, sessionSpend, type GuardDeps, type LimitStatus } from "../guard/limits.js";
 import { SpendIndex } from "../guard/spendIndex.js";
-import { nativeCostFromStatusline, saveNativeCost } from "../guard/nativeCost.js";
+import { existsSync } from "node:fs";
+import { nativeCostFromStatusline, saveNativeCost, type NativeCost } from "../guard/nativeCost.js";
+import { compareCosts, readCrossCheckSettings, recordCrossCheck } from "../guard/crossCheck.js";
+import type { SpendIndex as SpendIndexType } from "../guard/spendIndex.js";
 
 /**
  * `kerf statusline`: one short line for Claude Code's status line
@@ -55,16 +58,44 @@ export function renderStatusline(
   const paint = (text: string, color: keyof typeof COLORS): string =>
     opts.color === false ? text : `${COLORS[color]}${text}${COLORS.reset}`;
 
+  const warn = crossCheck(ctx, native, index, opts.deps) ? " ⚠" : "";
   const w = result.worst;
   if (w) {
     const color = w.over ? "red" : w.percent >= result.warnAtPercent ? "yellow" : "green";
     const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%) · ${w.source}`;
-    return paint(text, color) + (w.over && result.override ? " override on" : "");
+    return paint(text, color) + (w.over && result.override ? " override on" : "") + warn;
   }
   if (input.transcript_path) {
     const s = sessionSpend(ctx, index, opts.deps?.nativeDir);
     index.save();
-    return `kerf ${formatUsd(s.spent)} this session · ${s.source}`;
+    return `kerf ${formatUsd(s.spent)} this session · ${s.source}${warn}`;
   }
   return "kerf: no session";
+}
+
+/**
+ * Compare Claude Code's own cost with kerf's price table for this session
+ * (src/guard/crossCheck.ts). Returns true when they differ by more than the
+ * allowed percentage. Skipped when the transcript does not exist yet, since a
+ * missing transcript says nothing about prices. Never throws.
+ */
+function crossCheck(
+  ctx: { transcriptPath?: string; sessionId?: string; projectPath: string; native: NativeCost | null },
+  native: NativeCost | null,
+  index: SpendIndexType,
+  deps: GuardDeps | undefined,
+): boolean {
+  try {
+    if (!native || !ctx.transcriptPath || !existsSync(ctx.transcriptPath)) return false;
+    const { tableUsd } = sessionSpend(ctx, index, deps?.nativeDir);
+    const result = compareCosts(
+      { sessionId: native.sessionId, model: native.model ?? "unknown model", nativeUsd: native.usd, tableUsd, fastMode: native.fastMode },
+      readCrossCheckSettings(deps?.configPath),
+    );
+    if (!result) return false;
+    recordCrossCheck(result, deps?.crossCheckPath);
+    return !result.ok;
+  } catch {
+    return false;
+  }
 }

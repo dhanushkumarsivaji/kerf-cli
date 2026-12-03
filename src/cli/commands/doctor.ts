@@ -14,8 +14,15 @@ import {
 import { getAdapters } from "../../adapters/registry.js";
 import { getPricingInfo, isKnownModel, readPricingCache } from "../../pricing/registry.js";
 import { autoRefreshDisabledReason, readRefreshState, type RefreshState } from "../../pricing/autoRefresh.js";
-import { KERF_CONFIG_FILE, KERF_PRICING_CACHE, KERF_PRICING_STATE } from "../../core/paths.js";
+import { KERF_CONFIG_FILE, KERF_CROSS_CHECK, KERF_PRICING_CACHE, KERF_PRICING_STATE } from "../../core/paths.js";
 import type { PricingCacheFile } from "../../types/pricing.js";
+import {
+  WARN_AGAIN_MS,
+  readCrossCheckSettings,
+  readCrossCheckState,
+  type CrossCheckSettings,
+  type CrossCheckState,
+} from "../../guard/crossCheck.js";
 import { INSTALL_POINTER, isKerfHookCommand } from "../../hooks/installer.js";
 
 type Status = "ok" | "fail" | "warn";
@@ -182,6 +189,9 @@ function runChecks(): Check[] {
       disabled: autoRefreshDisabledReason(process.env, KERF_CONFIG_FILE),
     }),
   );
+
+  // 4d. Last comparison of Claude Code's own cost with kerf's price table
+  checks.push(crossCheckCheck(readCrossCheckState(KERF_CROSS_CHECK), readCrossCheckSettings(KERF_CONFIG_FILE)));
 
   // 5. Hooks installed in Claude settings (global or this project), and runnable
   {
@@ -416,6 +426,28 @@ export function pricesCheck(input: {
     fix = "kerf pricing update --dry-run, then set the price in ~/.kerf/pricing.json if the new one is right";
   }
   return { name: "Prices", status, message: parts.join("; "), fix };
+}
+
+/** The "Price cross-check" doctor check. */
+export function crossCheckCheck(state: CrossCheckState, settings: CrossCheckSettings, now: Date = new Date()): Check {
+  const name = "Price cross-check";
+  const last = state.last;
+  if (!last) {
+    return {
+      name,
+      status: "ok",
+      message: `no comparison yet: it runs in kerf's status line once a session has cost $${settings.minUsd.toFixed(2)} (Claude Code's own estimate vs kerf's price table; both are estimates)`,
+      fix: "kerf statusline --install",
+    };
+  }
+  const when = dayjs(last.at).format("YYYY-MM-DD HH:mm");
+  const parts = [
+    `last ${when}, ${last.model}: Claude Code $${last.nativeUsd.toFixed(2)} vs price table $${last.tableUsd.toFixed(2)} (${last.diffPercent.toFixed(1)}% apart, limit ${settings.percent}%)`,
+  ];
+  const recent = Object.values(state.mismatches ?? {}).filter((m) => now.getTime() - Date.parse(m.at) < WARN_AGAIN_MS);
+  if (recent.length === 0) return { name, status: "ok", message: parts.join("; ") };
+  parts.push(`differ by more than ${settings.percent}% this week for: ${recent.map((m) => `${m.model} (${m.diffPercent.toFixed(0)}%)`).join(", ")}; both figures are estimates`);
+  return { name, status: "warn", message: parts.join("; "), fix: "kerf pricing update --dry-run (kerf's price may be stale), or check your organisation's modelPricing / fast mode" };
 }
 
 function symbolFor(s: Status): string {

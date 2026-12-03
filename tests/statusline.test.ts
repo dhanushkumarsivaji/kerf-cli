@@ -15,7 +15,7 @@ function input(sb: ReturnType<typeof makeSandbox>): Record<string, unknown> {
     cwd: sb.projectPath,
     model: { id: "claude-opus-5-5", display_name: "Opus" },
     workspace: { current_dir: sb.projectPath, project_dir: sb.projectPath },
-    cost: { total_cost_usd: 1.23 },
+    cost: { total_cost_usd: 0.3 }, // below the $0.50 cross-check floor
   };
 }
 

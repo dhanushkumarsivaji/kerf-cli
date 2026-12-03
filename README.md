@@ -663,7 +663,9 @@ The status line then shows the limit closest to its cap, coloured green, yellow 
 - **native** is Claude Code's own session cost, `cost.total_cost_usd`. Claude Code sends it to the status line command, and kerf saves it in `~/.kerf/native/` for its hooks (hooks do not receive it). It includes sub-agents. It is still an estimate that Claude Code computes at list price, or at your organisation's `modelPricing`; it is not your bill.
 - **price table** is kerf's own calculation from the transcripts and its price list. kerf uses it whenever there is no native figure: in `claude -p` runs (the status line does not run there, so `kerf guard` runs always use the price table), when you use a different status line, for Codex CLI, and for history reports.
 
-For the session limit kerf uses the **larger** of the two, so the limit can only trigger earlier, never later. The block message names the figure that triggered it, for example `$5.40 of $5.00 session limit (108%, native)`. Project budgets and the daily cap always use the price table: Claude Code's figure is per session, not per project or per day. It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
+For the session limit kerf uses the **larger** of the two, so the limit can only trigger earlier, never later. The block message names the figure that triggered it, for example `$5.40 of $5.00 session limit (108%, native)`. Project budgets and the daily cap always use the price table: Claude Code's figure is per session, not per project or per day.
+
+**Price cross-check.** When a session has cost at least $0.50 by Claude Code's own estimate, the status line compares that figure with kerf's price-table figure. Sub-agents are counted on both sides. When both use the same rates, the two match to the cent. If they differ by more than 5%, the status line adds `⚠`. The next kerf command then prints a warning naming the model and both figures, once per model per week. Both figures are estimates, not your bill. A gap means kerf's price may be stale, or Claude Code uses other rates (your organisation's `modelPricing`, or fast mode). `kerf doctor` shows the last cross-check. Change the thresholds in `~/.kerf/config.json`: `{"pricing": {"crossCheckPercent": 5, "crossCheckMinUsd": 0.5}}`. It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
 
 **Exit codes of `kerf guard --max`**
 
@@ -762,7 +764,7 @@ kerf ships with a price list for current Claude, OpenAI and Gemini models, taken
 - **Turn it off** with `KERF_PRICING_AUTO_REFRESH=0`, or in `~/.kerf/config.json`: `{"pricing": {"autoRefresh": false}}`. It is also skipped when `CI=true`.
 - **Order of precedence:** your `~/.kerf/pricing.json` overrides come first, then the downloaded prices, then the bundled list. Downloaded prices older than the bundled list only add models; they never replace newer bundled prices.
 - `kerf doctor` shows the bundled price date, when prices were last downloaded, whether auto-refresh is on, and any price kept because of a 5x change. `kerf pricing list` shows where each model's price comes from: `override`, `downloaded` or `bundled`.
-- A short command that starts a refresh waits for it to finish (at most 10 s) before exiting.
+- A short command that starts a refresh waits for it to finish (at most 10 s) before exiting. If the wait is longer than about a second, kerf prints one line saying so.
 
 You can also refresh by hand:
 
@@ -1098,6 +1100,7 @@ kerf report --period week
 ├── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
 ├── guard-override.json              ← Present while `kerf guard allow` is active
 ├── native/<session>.json            ← Claude Code's own session cost, saved by the status line (deleted after 7 days)
+├── cross-check.json                 ← Last native vs price-table comparison, mismatches per model
 ├── session-state.json               ← Recent tool calls per session (runaway check)
 ├── install.json                     ← Where kerf is installed (read by the Claude Code plugin)
 └── runs/                            ← One file per running `kerf guard --max` command

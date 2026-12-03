@@ -15,6 +15,8 @@ export const KERF_PRICING_STATE = join(KERF_DIR, "pricing-refresh.json");
 export const KERF_UNKNOWN_PENDING = join(KERF_DIR, "unknown-models.json");
 /** Claude Code's own session cost, saved by the status line (one file per session). */
 export const KERF_NATIVE_DIR = join(KERF_DIR, "native");
+/** Last native-vs-price-table comparison and mismatches per model. */
+export const KERF_CROSS_CHECK = join(KERF_DIR, "cross-check.json");
 export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");
 export const KERF_CONFIG_FILE = join(KERF_DIR, "config.json");
 export const KERF_SPEND_INDEX = join(KERF_DIR, "spend-index.json");

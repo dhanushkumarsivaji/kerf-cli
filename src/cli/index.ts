@@ -25,6 +25,8 @@ import { registerGuardCommand } from "./commands/guard.js";
 import { registerStatuslineCommand } from "./commands/statusline.js";
 import { runCli } from "./run.js";
 import { pruneNativeCosts } from "../guard/nativeCost.js";
+import { takeCrossCheckWarnings } from "../guard/crossCheck.js";
+import { commandAllowsRefresh } from "./autoRefresh.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -71,8 +73,11 @@ program.action(async () => {
 // download that is in progress (bounded by its timeout) before exiting.
 const result = await runCli(program);
 // Claude Code's own session costs saved by the status line: drop week-old files.
+// Price cross-check warnings recorded by the status line: once per model per week.
 try {
   pruneNativeCosts();
+  const top = process.argv[2] ?? "";
+  if (commandAllowsRefresh(top)) for (const w of takeCrossCheckWarnings()) process.stderr.write(w + "\n");
 } catch {
   // best effort
 }

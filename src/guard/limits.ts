@@ -229,6 +229,8 @@ export interface GuardDeps {
   overridePath?: string;
   /** Where the status line saves Claude Code's own cost (default ~/.kerf/native). */
   nativeDir?: string;
+  /** Cross-check state file (default ~/.kerf/cross-check.json). */
+  crossCheckPath?: string;
 }
 
 /**
