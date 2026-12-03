@@ -103,7 +103,10 @@ kerf-cli/
 │   │   └── installer.ts        # Idempotent settings.json install / remove
 │   ├── guard/                  # Spend limits
 │   │   ├── spendIndex.ts       # Incremental per-transcript cost index
-│   │   └── limits.ts           # Budget + limit evaluation (read-only DB)
+│   │   ├── limits.ts           # Budget + limit evaluation (read-only DB)
+│   │   ├── run.ts              # Per-run baseline/spend (KERF_GUARD_RUN)
+│   │   ├── runner.ts           # kerf guard: spawn, poll, stop, exit codes
+│   │   └── override.ts         # kerf guard allow
 │   ├── db/
 │   │   ├── schema.ts           # SQLite schema & init
 │   │   └── migrations.ts       # Database migrations
@@ -223,6 +226,21 @@ Claude Code runs hooks as commands and passes JSON on stdin (reference: https://
 `dist/hook.js` is a separate tsup entry, so a hook call never loads commander, Ink or React. Spend comes from `SpendIndex` (`~/.kerf/spend-index.json`): per transcript it stores the byte offset already read and the cost per local day, so each call reads only appended lines. Budgets come from `budget-cache.json`, refreshed when `kerf.db` or its WAL changes; SQLite is opened (read-only) only on a cache miss. `tests/hooks.test.ts` spawns the built hook and records its time over bare `node` (about 50 ms on a Windows dev machine).
 
 Claude Code names a project's transcript directory by replacing every non-alphanumeric character of the path with `-` (`D:\work\my.app` becomes `D--work-my-app`). The drive letter's case can differ, so lookups are case-insensitive. Hooks use `transcript_path` from the hook input directly.
+
+## Limits (`kerf guard`)
+
+`evaluateGuard` (`src/guard/limits.ts`) returns one `LimitStatus` per configured scope:
+
+| Scope | Configured by | Spend counted |
+|-------|---------------|---------------|
+| project | `kerf budget set` (SQLite `budgets`) | project transcripts since the daily/weekly/monthly period start |
+| session | `kerf guard limits --session` (`config.json` `guard.sessionMaxUsd`) | `transcript_path` plus `<session>/subagents/*.jsonl` |
+| global-daily | `kerf guard limits --daily` (`guard.globalDailyMaxUsd`) | every transcript modified today, today's spend only |
+| run | `kerf guard --max` (run file in `~/.kerf/runs/`, path in `KERF_GUARD_RUN`) | project transcripts minus the baseline recorded at start |
+
+A limit is reached when spent ≥ limit. `kerf guard allow` writes `guard-override.json`; it lifts every scope except `run`.
+
+`kerf guard --max` (`runner.ts`): checks the other limits first (exit 3 if one is reached), records the run baseline, adds `--max-budget-usd` to `claude -p` (https://code.claude.com/docs/en/cli-reference), spawns the command with `KERF_GUARD_RUN` set so kerf's PreToolUse hook in the child enforces the run limit gracefully, polls spend every second, and at the limit stops the process (SIGTERM then SIGKILL after 5 s; `taskkill /T /F` on Windows). On Windows, `.cmd`/`.bat` shims run through `cmd.exe /d /s /c` with MSVCRT quoting and caret escaping.
 
 ## Model Pricing
 

@@ -50,10 +50,11 @@ function projectPathFor(input: HookInput, env: HookEnv): string {
 }
 
 function blockReason(l: LimitStatus): string {
+  const allow = l.scope === "run" ? "" : " or allow it for 30 minutes (kerf guard allow)";
   return (
     `kerf: spending limit reached: ${describeLimit(l)}. ` +
-    `Stop using tools and tell the user. To continue, the user can raise the limit (${l.raise}) ` +
-    `or allow this session once (kerf guard allow --once).`
+    `Stop using tools, summarise where you got to, and tell the user. ` +
+    `To continue, the user can raise the limit (${l.raise})${allow}.`
   );
 }
 
@@ -66,7 +67,8 @@ export function evaluateForHook(input: HookInput, env: HookEnv = {}): GuardResul
 
 export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutput {
   const result = evaluateForHook(input, env);
-  const over = result.limits.filter((l) => l.over);
+  // `kerf guard allow` lifts session/project/daily limits, never a `kerf guard --max` run limit.
+  const over = result.limits.filter((l) => l.over && (!result.override || l.scope === "run"));
   if (over.length === 0) return { json: null, exitCode: 0 };
   const worst = over.reduce((w, l) => (l.percent > w.percent ? l : w));
   return {
@@ -87,7 +89,12 @@ export function handleStop(input: HookInput, env: HookEnv = {}): HookOutput {
   const w = result.worst;
   if (!w) return { json: null, exitCode: 0 };
   if (w.over) {
-    return { json: { systemMessage: `kerf: over your limit: ${describeLimit(w)}. Raise it with \`${w.raise}\`.` }, exitCode: 0 };
+    const note =
+      result.override && w.scope !== "run" ? ` (override active until ${result.override.until.slice(11, 16)} UTC)` : "";
+    return {
+      json: { systemMessage: `kerf: over your limit: ${describeLimit(w)}${note}. Raise it with \`${w.raise}\`.` },
+      exitCode: 0,
+    };
   }
   if (w.percent >= result.warnAtPercent) {
     return { json: { systemMessage: `kerf: ${describeLimit(w)} used.` }, exitCode: 0 };

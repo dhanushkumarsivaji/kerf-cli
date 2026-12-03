@@ -12,6 +12,8 @@ import {
   samePath,
 } from "../core/paths.js";
 import { SpendIndex, listJsonl, sessionFiles } from "./spendIndex.js";
+import { RUN_ENV, loadRun, runSpend } from "./run.js";
+import { activeOverride, type Override } from "./override.js";
 
 dayjs.extend(isoWeek);
 
@@ -57,6 +59,8 @@ export interface GuardResult {
   worst: LimitStatus | null;
   warnAtPercent: number;
   config: GuardConfig;
+  /** Active `kerf guard allow` override (never lifts a run limit). */
+  override: Override | null;
 }
 
 export const DEFAULT_WARN_PERCENT = 80;
@@ -183,6 +187,9 @@ export interface GuardDeps {
   configPath?: string;
   projectsDir?: string;
   now?: dayjs.Dayjs;
+  /** Run state file (defaults to the KERF_GUARD_RUN environment variable). */
+  runPath?: string;
+  overridePath?: string;
 }
 
 /**
@@ -218,9 +225,22 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
     limits.push(status("global-daily", "daily cap (all projects)", config.globalDailyMaxUsd, spent, "kerf guard limits --daily <usd>"));
   }
 
+  const runPath = deps.runPath ?? process.env[RUN_ENV];
+  const run = runPath ? loadRun(runPath) : null;
+  if (run) {
+    const spent = runSpend(run, { index, projectsDir });
+    limits.push(status("run", "run limit", run.maxUsd, spent, "kerf guard --max <higher usd> -- <command>"));
+  }
+
   index.save();
   const worst = limits.reduce<LimitStatus | null>((w, l) => (!w || l.percent > w.percent ? l : w), null);
-  return { limits, worst, warnAtPercent: config.warnAtPercent ?? DEFAULT_WARN_PERCENT, config };
+  return {
+    limits,
+    worst,
+    warnAtPercent: config.warnAtPercent ?? DEFAULT_WARN_PERCENT,
+    config,
+    override: activeOverride(ctx.sessionId, deps.overridePath),
+  };
 }
 
 export function formatUsd(n: number): string {

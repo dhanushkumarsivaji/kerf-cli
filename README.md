@@ -599,6 +599,46 @@ Warning mode is the safe default for most people. Blocking mode is for when you 
 
 ---
 
+### Hard spend limits: `kerf guard`
+
+**Quick start**
+
+```bash
+npm install -g kerf-cli && kerf init --enforce-budgets   # hooks that can block tool calls
+kerf guard --max 5 -- claude -p "fix the failing tests"  # stop this run at $5
+kerf guard limits --session 10                           # max $10 per interactive session
+kerf guard limits --daily 40                             # max $40 per day, all projects
+kerf guard status                                        # what applies here, and how much is used
+```
+
+**Per run (headless).** `kerf guard --max <usd> -- <command>` runs the command, watches what it spends in Claude Code's transcripts, and stops it when the run reaches the limit. For `claude -p` it also passes Claude Code's own `--max-budget-usd` flag (turn off with `--no-native`). Claude Code documents that flag as an estimate that can overshoot, so kerf checks independently. When kerf's hooks are installed, Claude's tool calls are denied at the limit first, so the agent can stop cleanly before kerf has to end the process. On Windows the process tree is force-stopped, because Windows has no gentle stop signal for console programs.
+
+**Per session and per day (interactive).** Set limits with `kerf guard limits`; the PreToolUse hook (`kerf init --enforce-budgets`) blocks tool calls once one is reached. The session limit includes sub-agents. The daily cap adds up all projects.
+
+**When blocked** you see what was spent, the limit, and the command to raise it. To keep going without raising it:
+
+```bash
+kerf guard allow               # lift session/project/daily limits for 30 minutes
+kerf guard allow --minutes 10 --session <id>
+kerf guard allow --clear
+```
+
+A run limit set with `kerf guard --max` is never lifted by `allow`; re-run with a higher `--max`.
+
+**Exit codes of `kerf guard --max`**
+
+| Code | Meaning |
+|------|---------|
+| the command's own code | The command finished under the limit |
+| `3` | kerf stopped the command at the limit, or a limit was already reached so it was not started |
+| `125` | kerf could not start the command (missing `--max`, bad value, command not found) |
+
+`kerf budget check` exits `0` when under every limit and `2` at or over one.
+
+Run spend counts every Claude Code session in the same project folder while the run is going, so a parallel session in that folder makes the run stop earlier, never later.
+
+---
+
 #### `kerf estimate` — know the cost before you start
 
 Before starting a big Claude Code task, ask kerf to estimate what it will cost. Uses complexity signals (keywords, file sizes) to predict the number of turns and cost range.
@@ -932,6 +972,10 @@ kerf report --period week
 | `kerf budget remove` | Remove budget for current project |
 | `kerf budget check` | Exit 0 if under every limit, 2 if at or over one |
 | `kerf init --remove` | Remove kerf's hooks from Claude Code settings |
+| `kerf guard --max <$> -- <cmd>` | Run a command and stop it at a $ limit |
+| `kerf guard limits` | Show/set per-session limit and daily cap |
+| `kerf guard allow` | Lift session/project/daily limits for 30 min |
+| `kerf guard status` | Every limit that applies here, and usage |
 | `kerf hook <event>` | Run a hook handler by hand (reads hook JSON on stdin) |
 | `kerf estimate "<task>"` | Estimate cost before starting |
 | `kerf estimate --compare "<task>"` | Compare Sonnet vs Opus vs Haiku |
@@ -983,7 +1027,9 @@ kerf report --period week
 ├── otel-sources.json                ← Optional: OpenTelemetry log file sources
 ├── session-log.jsonl                ← Hook event log (written by the notification hook)
 ├── spend-index.json                 ← Cache: bytes already read per transcript, cost per day
-└── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
+├── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
+├── guard-override.json              ← Present while `kerf guard allow` is active
+└── runs/                            ← One file per running `kerf guard --max` command
 ```
 
 ---

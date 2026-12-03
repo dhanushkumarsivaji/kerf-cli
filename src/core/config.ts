@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import type { KerfConfig } from "../types/config.js";
+import type { GuardConfig } from "../guard/limits.js";
 import { DEFAULT_ALERT_CONFIG, type AlertConfig } from "./alerts.js";
 
 export const DEFAULT_CONFIG: KerfConfig = {
@@ -34,6 +35,8 @@ export function getConfig(): KerfConfig {
 /** Shape of the persisted ~/.kerf/config.json file. All sections optional. */
 export interface KerfConfigFile {
   alerts?: Partial<AlertConfig>;
+  /** Spend limits (kerf guard limits). Read by the hook without loading this module. */
+  guard?: GuardConfig;
 }
 
 /** Read and parse ~/.kerf/config.json. Returns {} if missing or invalid. */

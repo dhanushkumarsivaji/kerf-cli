@@ -58,6 +58,7 @@ export function makeSandbox(): Sandbox {
   const projectPath = join(root, "work", "my.app");
   const projectDir = join(projectsDir, projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(projectDir, { recursive: true });
+  mkdirSync(join(root, "kerf"), { recursive: true });
   const dbPath = join(root, "kerf", "kerf.db");
   const configPath = join(root, "kerf", "config.json");
   const indexPath = join(root, "kerf", "spend-index.json");

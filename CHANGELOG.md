@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Added: spend limits per run, per session and per day (Task 3)
+- `kerf guard --max <usd> -- <command>` runs a (headless) agent and stops it at the limit. It passes `--max-budget-usd` to `claude -p`. Exit codes: the command's own code under the limit, `3` at the limit, `125` if it cannot start.
+- `kerf guard limits --session <usd> --daily <usd> --warn <pct>`: per-session limit (sub-agents included) and a daily cap across all projects, enforced by the PreToolUse hook.
+- `kerf guard allow [--minutes] [--session]`: temporary override; never lifts a run limit.
+- `kerf guard status`. Block messages say what was spent, the limit, and how to raise it or override.
+
 ### Changed: fast, cross-platform hooks (Task 2)
 - **Hooks are one Node entry point** (`dist/hook.js <event>`, also `kerf hook <event>`). The bash scripts that needed `python3`, `grep`, `sed` and `bc` are gone, along with their duplicate embedded copies. Hooks now work on Windows.
 - **No more `npx kerf-cli@latest` fallback.** A missing install fails open. `kerf init` refuses to install hooks from the npx cache.
