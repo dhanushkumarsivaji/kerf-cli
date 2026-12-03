@@ -7,3 +7,24 @@ import { join } from "node:path";
  */
 export const KERF_DIR = join(homedir(), ".kerf");
 export const KERF_PRICING_PATH = join(KERF_DIR, "pricing.json");
+export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");
+export const KERF_CONFIG_FILE = join(KERF_DIR, "config.json");
+export const KERF_SPEND_INDEX = join(KERF_DIR, "spend-index.json");
+export const KERF_HOOK_LOG = join(KERF_DIR, "session-log.jsonl");
+export const CLAUDE_DIR = join(homedir(), ".claude");
+export const CLAUDE_PROJECTS = join(CLAUDE_DIR, "projects");
+
+/**
+ * Encode a project path the way Claude Code names its project directories:
+ * every character other than A-Z, a-z and 0-9 becomes "-".
+ * Example: D:\work\my.app -> D--work-my-app ; /home/me/foo -> -home-me-foo
+ */
+export function encodeClaudeProjectDir(projectPath: string): string {
+  return projectPath.replace(/[^a-zA-Z0-9]/g, "-");
+}
+
+/** Compare file paths the way the OS does (case-insensitive on Windows/macOS). */
+export function samePath(a: string, b: string): boolean {
+  const norm = (p: string): string => p.replace(/[\\/]+$/, "").replace(/\\/g, "/");
+  return process.platform === "linux" ? norm(a) === norm(b) : norm(a).toLowerCase() === norm(b).toLowerCase();
+}

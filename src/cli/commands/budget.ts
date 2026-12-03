@@ -2,6 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { BudgetManager } from "../../core/budgetManager.js";
 import { formatCost } from "../../core/costCalculator.js";
+import { describeLimit, evaluateGuard, projectSpend } from "../../guard/limits.js";
 
 export function registerBudgetCommand(program: Command): void {
   const budget = program.command("budget").description("Per-project budget management");
@@ -36,7 +37,7 @@ export function registerBudgetCommand(program: Command): void {
     .action((opts) => {
       const manager = new BudgetManager();
       const projectPath = opts.project || process.cwd();
-      const status = manager.checkBudget(projectPath);
+      const status = manager.checkBudget(projectPath, { spent: (period) => projectSpend(projectPath, period) });
 
       if (!status) {
         console.log("No budget set for this project. Use 'kerf-cli budget set <amount>' to set one.");
@@ -116,39 +117,24 @@ export function registerBudgetCommand(program: Command): void {
 
   budget
     .command("check")
-    .description("Check budget (for use in PreToolUse hook). Exits 2 if over budget.")
+    .description("Check all limits for this project. Exit 0 = under, 2 = at or over a limit.")
     .option("--project <path>", "Project path")
     .option("--json", "JSON output")
     .action((opts) => {
-      const manager = new BudgetManager();
       const projectPath = opts.project || process.cwd();
-      const status = manager.checkBudget(projectPath);
-
-      if (!status) {
-        // No budget configured — silent pass
-        manager.close();
-        process.exit(0);
-      }
-
+      const result = evaluateGuard({ projectPath });
+      const over = result.limits.filter((l) => l.over);
       if (opts.json) {
-        console.log(JSON.stringify(status));
-        manager.close();
-        process.exit(status.isOverBudget ? 2 : 0);
+        console.log(JSON.stringify({ ...result, over: over.length > 0 }));
+      } else if (result.limits.length === 0) {
+        console.log("No limits set for this project. Set one with: kerf budget set <usd>");
+      } else {
+        for (const l of result.limits) {
+          const line = `  ${l.over ? "OVER" : "ok  "}  ${describeLimit(l)}`;
+          console.log(l.over ? chalk.red(line) : l.percent >= result.warnAtPercent ? chalk.yellow(line) : line);
+        }
+        if (over.length > 0) console.log(chalk.dim(`  Raise a limit: ${over[0].raise}`));
       }
-
-      if (status.isOverBudget) {
-        const reason = `Kerf budget exceeded: ${formatCost(status.spent)} of ${formatCost(status.budget)} (${status.percentUsed.toFixed(0)}%). Run \`kerf budget show\` for details.`;
-        process.stderr.write(JSON.stringify({ reason, decision: "block" }) + "\n");
-        manager.close();
-        process.exit(2);
-      }
-
-      if (status.percentUsed >= 80) {
-        const reason = `Kerf budget warning: ${formatCost(status.spent)} of ${formatCost(status.budget)} (${status.percentUsed.toFixed(0)}%).`;
-        process.stderr.write(JSON.stringify({ reason }) + "\n");
-      }
-
-      manager.close();
-      process.exit(0);
+      process.exitCode = over.length > 0 ? 2 : 0;
     });
 }

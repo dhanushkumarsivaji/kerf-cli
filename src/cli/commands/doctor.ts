@@ -13,6 +13,7 @@ import {
 } from "../../core/config.js";
 import { getAdapters } from "../../adapters/registry.js";
 import { isKnownModel } from "../../pricing/registry.js";
+import { isKerfHookCommand } from "../../hooks/installer.js";
 
 type Status = "ok" | "fail" | "warn";
 
@@ -25,7 +26,6 @@ interface Check {
 
 const CLAUDE_DIR = join(homedir(), ".claude");
 const KERF_DIR = join(homedir(), ".kerf");
-const KERF_HOOKS_DIR = join(KERF_DIR, "hooks");
 const LATEST_MIGRATION = 3;
 
 function jsonlExists(dir: string): boolean {
@@ -170,78 +170,50 @@ function runChecks(): Check[] {
     }
   }
 
-  // 5. Hooks installed in ~/.claude/settings.json
-  if (existsSync(CLAUDE_SETTINGS_GLOBAL)) {
-    try {
-      const raw = readFileSync(CLAUDE_SETTINGS_GLOBAL, "utf-8");
-      const parsed = JSON.parse(raw) as {
-        hooks?: { Notification?: unknown[]; Stop?: unknown[] };
-      };
-      const hooksStr = JSON.stringify(parsed.hooks ?? {});
-      if (hooksStr.includes("kerf")) {
-        checks.push({
-          name: "kerf hooks registered in Claude settings",
-          status: "ok",
-          message: "found in hooks.Notification / hooks.Stop",
-        });
-      } else {
+  // 5. Hooks installed in Claude settings (global or this project), and runnable
+  {
+    const files = [CLAUDE_SETTINGS_GLOBAL, join(process.cwd(), ".claude", "settings.json")].filter((f) => existsSync(f));
+    const commands: string[] = [];
+    for (const f of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(f, "utf-8")) as {
+          hooks?: Record<string, Array<{ hooks?: Array<{ command?: string }> }>>;
+        };
+        for (const groups of Object.values(parsed.hooks ?? {})) {
+          for (const g of groups ?? []) for (const h of g.hooks ?? []) if (isKerfHookCommand(h.command)) commands.push(h.command!);
+        }
+      } catch (err) {
         checks.push({
           name: "kerf hooks registered in Claude settings",
           status: "warn",
-          message: "no kerf hooks found",
-          fix: "kerf init",
+          message: `Could not parse ${f}: ${(err as Error).message}`,
+          fix: `Repair ${f}`,
         });
       }
-    } catch (err) {
+    }
+    const legacy = commands.filter((c) => c.includes(".kerf/hooks/") || c.includes(".sh"));
+    const missing = commands
+      .map((c) => /node "([^"]+)"/.exec(c)?.[1])
+      .filter((path): path is string => Boolean(path) && !existsSync(path!));
+    if (commands.length === 0) {
+      checks.push({ name: "kerf hooks registered in Claude settings", status: "warn", message: "no kerf hooks found", fix: "kerf init" });
+    } else if (legacy.length > 0) {
       checks.push({
         name: "kerf hooks registered in Claude settings",
         status: "warn",
-        message: `Could not parse settings.json: ${(err as Error).message}`,
-        fix: "Repair ~/.claude/settings.json",
+        message: "old bash hooks found (slow, need python3/bc, do not run on Windows)",
+        fix: "kerf init (replaces them with the Node hook)",
       });
-    }
-  } else {
-    checks.push({
-      name: "kerf hooks registered in Claude settings",
-      status: "warn",
-      message: `${CLAUDE_SETTINGS_GLOBAL} not found`,
-      fix: "kerf init",
-    });
-  }
-
-  // 6. Hook scripts at ~/.kerf/hooks/
-  if (existsSync(KERF_HOOKS_DIR)) {
-    try {
-      const files = readdirSync(KERF_HOOKS_DIR);
-      if (files.length > 0) {
-        checks.push({
-          name: "kerf hook scripts installed",
-          status: "ok",
-          message: `${files.length} script(s) in ${KERF_HOOKS_DIR}`,
-        });
-      } else {
-        checks.push({
-          name: "kerf hook scripts installed",
-          status: "warn",
-          message: "directory empty",
-          fix: "kerf init",
-        });
-      }
-    } catch {
+    } else if (missing.length > 0) {
       checks.push({
-        name: "kerf hook scripts installed",
-        status: "warn",
-        message: "could not read hooks directory",
-        fix: "kerf init",
+        name: "kerf hooks registered in Claude settings",
+        status: "fail",
+        message: `hook script missing: ${missing[0]} (hooks are allowed through, so limits are not enforced)`,
+        fix: "npm install -g kerf-cli && kerf init",
       });
+    } else {
+      checks.push({ name: "kerf hooks registered in Claude settings", status: "ok", message: `${commands.length} hook(s)` });
     }
-  } else {
-    checks.push({
-      name: "kerf hook scripts installed",
-      status: "warn",
-      message: `${KERF_HOOKS_DIR} not found`,
-      fix: "kerf init",
-    });
   }
 
   // 7. Last sync ran recently

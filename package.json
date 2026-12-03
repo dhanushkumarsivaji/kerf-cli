@@ -9,6 +9,7 @@
   },
   "files": [
     "dist/index.js",
+    "dist/hook.js",
     "CHANGELOG.md",
     "ARCHITECTURE.md",
     "docs/assets/dashboard.png"

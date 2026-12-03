@@ -1,0 +1,252 @@
+import { describe, it, expect } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { runHook } from "../src/hooks/handlers.js";
+import { hookCommand, installHooks, isKerfHookCommand, removeHooks } from "../src/hooks/installer.js";
+import { assistantLine, makeSandbox } from "./helpers/transcripts.js";
+import { BudgetManager } from "../src/core/budgetManager.js";
+
+function hookInput(sb: ReturnType<typeof makeSandbox>, sessionId = "s1"): string {
+  return JSON.stringify({
+    session_id: sessionId,
+    transcript_path: sb.transcript(sessionId),
+    cwd: sb.projectPath,
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command: "ls" },
+  });
+}
+
+describe("PreToolUse hook (docs: code.claude.com/docs/en/hooks)", () => {
+  it("allows silently when no limit is set", () => {
+    const sb = makeSandbox();
+    sb.append(sb.transcript("s1"), assistantLine("m1"));
+    const out = runHook("pre-tool-use", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() });
+    expect(out).toEqual({ json: null, exitCode: 0 });
+  });
+
+  it("allows under the project budget", () => {
+    const sb = makeSandbox();
+    sb.setBudget(10);
+    sb.append(sb.transcript("s1"), assistantLine("m1"));
+    expect(runHook("pre-tool-use", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() }).json).toBeNull();
+  });
+
+  it("denies with the documented JSON once the budget is reached", () => {
+    const sb = makeSandbox();
+    sb.setBudget(5);
+    sb.append(sb.transcript("s1"), assistantLine("m1") + assistantLine("m2"));
+    const out = runHook("pre-tool-use", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() });
+    expect(out.exitCode).toBe(0);
+    const hso = out.json!.hookSpecificOutput as Record<string, string>;
+    expect(hso.hookEventName).toBe("PreToolUse");
+    expect(hso.permissionDecision).toBe("deny");
+    expect(hso.permissionDecisionReason).toMatch(/\$6\.00 of \$5\.00 daily project budget \(120%\)/);
+    expect(hso.permissionDecisionReason).toMatch(/kerf budget set/);
+    expect(out.json!.systemMessage).toMatch(/kerf blocked a tool call/);
+  });
+
+  it("sees a budget change right away (budget cache is invalidated)", () => {
+    const sb = makeSandbox();
+    sb.setBudget(100);
+    sb.append(sb.transcript("s1"), assistantLine("m1") + assistantLine("m2"));
+    const env = { projectDir: sb.projectPath, deps: sb.deps() };
+    expect(runHook("pre-tool-use", hookInput(sb), env).json).toBeNull();
+    sb.setBudget(5);
+    expect(runHook("pre-tool-use", hookInput(sb), { ...env, deps: sb.deps() }).json).not.toBeNull();
+  });
+
+  it("only counts the current budget period", () => {
+    const sb = makeSandbox();
+    sb.setBudget(5, "daily");
+    sb.append(sb.transcript("s1"), assistantLine("old", { timestamp: "2020-01-01T00:00:00Z" }) + assistantLine("m1"));
+    expect(runHook("pre-tool-use", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() }).json).toBeNull();
+  });
+
+  it("fails open on bad input and unknown events", () => {
+    expect(runHook("pre-tool-use", "{not json")).toMatchObject({ json: null, exitCode: 0 });
+    expect(runHook("pre-tool-use", "{not json").stderr).toMatch(/fail open/);
+    expect(runHook("bogus", "{}")).toMatchObject({ json: null, exitCode: 0 });
+  });
+});
+
+describe("Stop hook", () => {
+  it("warns the user via systemMessage at the warning threshold, never blocks", () => {
+    const sb = makeSandbox();
+    sb.setBudget(7);
+    sb.append(sb.transcript("s1"), assistantLine("m1") + assistantLine("m2")); // $6 of $7 = 86%
+    const out = runHook("stop", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() });
+    expect(out.json).toEqual({ systemMessage: expect.stringMatching(/\$6\.00 of \$7\.00 daily project budget \(86%\) used/) });
+    expect(out.json).not.toHaveProperty("decision");
+  });
+
+  it("reports over-budget via systemMessage", () => {
+    const sb = makeSandbox();
+    sb.setBudget(5);
+    sb.append(sb.transcript("s1"), assistantLine("m1") + assistantLine("m2"));
+    const out = runHook("stop", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() });
+    expect(out.json!.systemMessage).toMatch(/over your limit/);
+    expect(out.json).not.toHaveProperty("decision");
+  });
+
+  it("is quiet below the threshold", () => {
+    const sb = makeSandbox();
+    sb.setBudget(100);
+    sb.append(sb.transcript("s1"), assistantLine("m1"));
+    expect(runHook("stop", hookInput(sb), { projectDir: sb.projectPath, deps: sb.deps() }).json).toBeNull();
+  });
+});
+
+describe("Notification hook", () => {
+  it("appends one JSON line to the log", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kerf-log-"));
+    const logPath = join(dir, "log.jsonl");
+    runHook("notification", JSON.stringify({ session_id: "s1", message: "hi" }), { logPath });
+    const line = JSON.parse(readFileSync(logPath, "utf-8").trim());
+    expect(line).toMatchObject({ session_id: "s1", event: "notification", raw: { message: "hi" } });
+  });
+});
+
+describe("installer", () => {
+  function setup(existing?: unknown): { settingsPath: string; hookScriptPath: string; legacyHooksDir: string } {
+    const dir = mkdtempSync(join(tmpdir(), "kerf-settings-"));
+    const settingsPath = join(dir, ".claude", "settings.json");
+    const hookScriptPath = join(dir, "node_modules", "kerf-cli", "dist", "hook.js");
+    mkdirSync(join(dir, "node_modules", "kerf-cli", "dist"), { recursive: true });
+    writeFileSync(hookScriptPath, "");
+    if (existing !== undefined) {
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      writeFileSync(settingsPath, JSON.stringify(existing));
+    }
+    return { settingsPath, hookScriptPath, legacyHooksDir: join(dir, "legacy") };
+  }
+  const read = (p: string): { hooks?: Record<string, Array<{ hooks: Array<{ command: string; timeout?: number }> }>> } =>
+    JSON.parse(readFileSync(p, "utf-8"));
+
+  it("writes one node command per event, with a timeout", () => {
+    const o = setup();
+    installHooks({ ...o, enforceBudgets: true });
+    const s = read(o.settingsPath);
+    expect(Object.keys(s.hooks!).sort()).toEqual(["Notification", "PreToolUse", "Stop"]);
+    const cmd = s.hooks!.PreToolUse[0].hooks[0];
+    expect(cmd.command).toBe(hookCommand(o.hookScriptPath, "PreToolUse"));
+    expect(cmd.command).toMatch(/^node ".*\/hook\.js" pre-tool-use$/);
+    expect(cmd.command).not.toContain("\\");
+    expect(cmd.command).not.toContain("npx");
+    expect(cmd.timeout).toBe(15);
+  });
+
+  it("is safe to run twice", () => {
+    const o = setup();
+    installHooks({ ...o, enforceBudgets: true });
+    installHooks({ ...o, enforceBudgets: true });
+    const s = read(o.settingsPath);
+    for (const event of ["Notification", "PreToolUse", "Stop"]) expect(s.hooks![event]).toHaveLength(1);
+  });
+
+  it("replaces legacy bash hooks and keeps other tools' hooks", () => {
+    const o = setup({
+      model: "opus",
+      hooks: {
+        Stop: [
+          { matcher: "", hooks: [{ type: "command", command: "bash /home/me/.kerf/hooks/stop.sh" }] },
+          { matcher: "", hooks: [{ type: "command", command: "my-linter --check" }] },
+        ],
+      },
+    });
+    mkdirSync(o.legacyHooksDir, { recursive: true });
+    writeFileSync(join(o.legacyHooksDir, "stop.sh"), "#!/bin/bash");
+    const r = installHooks(o);
+    const s = read(o.settingsPath) as { model?: string } & ReturnType<typeof read>;
+    expect(s.model).toBe("opus");
+    const commands = s.hooks!.Stop.flatMap((g) => g.hooks.map((h) => h.command));
+    expect(commands).toContain("my-linter --check");
+    expect(commands.filter((c) => c.includes(".sh"))).toEqual([]);
+    expect(r.installed).toContain("Stop (updated)");
+    expect(existsSync(join(o.legacyHooksDir, "stop.sh"))).toBe(false);
+    expect(existsSync(o.settingsPath + ".kerf-backup")).toBe(true);
+  });
+
+  it("removes only kerf hooks with --remove", () => {
+    const o = setup({ hooks: { Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-linter" }] }] } });
+    installHooks({ ...o, enforceBudgets: true });
+    const r = removeHooks(o);
+    expect(r.removed.sort()).toEqual(["Notification", "PreToolUse", "Stop"]);
+    expect(read(o.settingsPath).hooks).toEqual({ Stop: [{ matcher: "", hooks: [{ type: "command", command: "my-linter" }] }] });
+    expect(removeHooks(o).removed).toEqual([]);
+  });
+
+  it("refuses to install from the npx cache, with a fix", () => {
+    const o = setup();
+    expect(() => installHooks({ ...o, hookScriptPath: "/home/me/.npm/_npx/abc/node_modules/kerf-cli/dist/hook.js" })).toThrow(
+      /npm install -g kerf-cli/,
+    );
+  });
+
+  it("explains invalid settings JSON instead of overwriting it", () => {
+    const o = setup();
+    mkdirSync(join(o.settingsPath, ".."), { recursive: true });
+    writeFileSync(o.settingsPath, "{ oops");
+    expect(() => installHooks(o)).toThrow(/not valid JSON.*kerf init again/);
+    expect(readFileSync(o.settingsPath, "utf-8")).toBe("{ oops");
+  });
+
+  it("recognises kerf commands only", () => {
+    expect(isKerfHookCommand('node "C:/Users/me/AppData/Roaming/npm/node_modules/kerf-cli/dist/hook.js" stop')).toBe(true);
+    expect(isKerfHookCommand("bash /home/me/.kerf/hooks/pretool.sh")).toBe(true);
+    expect(isKerfHookCommand("kerf hook stop")).toBe(true);
+    expect(isKerfHookCommand("prettier --write")).toBe(false);
+    expect(isKerfHookCommand('node "/x/other/dist/hook.js" stop')).toBe(false);
+  });
+});
+
+/**
+ * End-to-end: spawn the built dist/hook.js the way Claude Code does and record
+ * how long a budget check takes. Skipped when the bundle has not been built
+ * (CI builds before testing).
+ */
+const HOOK_JS = join(__dirname, "..", "dist", "hook.js");
+describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
+  it("answers a PreToolUse budget check quickly", () => {
+    const sb = makeSandbox();
+    const home = sb.root;
+    const env = { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_PROJECT_DIR: sb.projectPath };
+    // Put a budget and a 2,000-message transcript where the hook will look.
+    const kerfDb = join(home, ".kerf", "kerf.db");
+    mkdirSync(join(home, ".kerf"), { recursive: true });
+    const m = new BudgetManager(kerfDb);
+    m.setBudget(sb.projectPath, 1_000_000, "daily");
+    m.close();
+    const projDir = join(home, ".claude", "projects", sb.projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(projDir, { recursive: true });
+    const transcript = join(projDir, "s1.jsonl");
+    let text = "";
+    for (let i = 0; i < 2000; i++) text += assistantLine(`m${i}`, { inputTokens: 1000 });
+    writeFileSync(transcript, text);
+    const input = JSON.stringify({ session_id: "s1", transcript_path: transcript, cwd: sb.projectPath });
+
+    const run = (args: string[]): { ms: number; stdout: string; status: number | null } => {
+      const t = performance.now();
+      const r = spawnSync(process.execPath, args, { input, env, encoding: "utf-8" });
+      return { ms: performance.now() - t, stdout: r.stdout, status: r.status };
+    };
+    const fastest = (args: string[]): number => {
+      // Minimum of several runs: least affected by other test files running in parallel.
+      return Math.min(...Array.from({ length: 7 }, () => run(args).ms));
+    };
+    const cold = run([HOOK_JS, "pre-tool-use"]); // builds the spend index
+    const hook = fastest([HOOK_JS, "pre-tool-use"]);
+    const bare = fastest(["-e", ""]);
+    const overhead = hook - bare;
+    console.log(
+      `[bench] hook pre-tool-use: cold ${cold.ms.toFixed(0)} ms, warm ${hook.toFixed(0)} ms, ` +
+        `bare node ${bare.toFixed(0)} ms, kerf overhead ${overhead.toFixed(0)} ms`,
+    );
+    expect(cold.status).toBe(0);
+    expect(cold.stdout).toBe("");
+    // Target: < 100 ms on top of Node startup on a warm machine; CI runners are noisier.
+    expect(overhead).toBeLessThan(process.env.CI ? 250 : 100);
+  }, 60_000);
+});

@@ -62,7 +62,7 @@ You need **Node.js 20 or newer**. Check with `node --version`. If you don't have
 npm install -g kerf-cli
 ```
 
-**Or run without installing (always uses the latest version):**
+**Or run without installing** (fine for reports; hooks need the global install, because the npx cache can be cleared at any time):
 
 ```bash
 npx kerf-cli@latest <command>
@@ -143,12 +143,17 @@ kerf init --enforce-budgets  # also add a hard BLOCK when you go over budget
 kerf init --global           # install hooks for all projects (not just this one)
 kerf init --no-hooks         # only create the database, skip hooks entirely
 kerf init --hooks-only       # only install hooks, database already exists
+kerf init --remove           # remove kerf's hooks again (your data stays)
 ```
 
-**What are hooks?** Hooks are small shell scripts that Claude Code runs automatically. kerf uses three:
-- **Notification hook** — logs every Claude Code message to kerf's database in real-time
-- **Stop hook** — shows you a warning when you hit 80% or 100% of your budget
-- **PreToolUse hook** *(optional, only with `--enforce-budgets`)* — physically blocks Claude Code from making tool calls when you're over budget
+`kerf init` is safe to run again: it replaces kerf's hooks instead of adding duplicates, and upgrades the old bash hooks from kerf 3.3 and earlier.
+
+**What are hooks?** Hooks are commands Claude Code runs at certain moments. Every kerf hook runs the same small Node script (`node <kerf>/dist/hook.js <event>`), so they work on macOS, Linux and Windows with no bash, python or bc. kerf uses three:
+- **Stop hook**: when Claude finishes a reply, shows you a warning if you are at 80% or more of a limit
+- **Notification hook**: logs Claude Code notifications to `~/.kerf/session-log.jsonl`
+- **PreToolUse hook** *(optional, only with `--enforce-budgets`)*: blocks Claude Code's tool calls once a limit is reached. Claude is told why, and you see a message with the command to raise the limit.
+
+The budget check reads only the new lines of each transcript since the last call, so it adds about 50 ms on top of Node's own start-up. If kerf is uninstalled or broken, the hook fails open: Claude Code keeps working.
 
 ---
 
@@ -168,9 +173,9 @@ Example output:
 [OK]   Claude projects directory has session logs
 [OK]   kerf database exists and is writable
 [OK]   Database schema up to date
-[WARN] No kerf hooks registered
-       Fix: run kerf init
-[OK]   kerf hook scripts installed
+[OK]   All models priced
+[WARN] kerf hooks registered in Claude settings: no kerf hooks found
+       Fix: kerf init
 ```
 
 If something is `[FAIL]` or `[WARN]`, the Fix line tells you exactly what to run.
@@ -569,7 +574,7 @@ kerf budget list
 kerf budget remove             # remove for current project
 
 # Check programmatically (for scripts and hooks)
-kerf budget check              # exit 0 if under budget, exit 2 if over
+kerf budget check              # exit 0 if under every limit, exit 2 if at or over one
 kerf budget check --json       # returns JSON with full status
 ```
 
@@ -588,7 +593,7 @@ What `kerf budget show` looks like:
 | Mode | How to enable | What happens when over budget |
 |------|--------------|------------------------------|
 | **Warning** (default) | `kerf init` | You see a warning, Claude Code keeps running |
-| **Blocking** (strict) | `kerf init --enforce-budgets` | Claude Code physically stops making tool calls |
+| **Blocking** (strict) | `kerf init --enforce-budgets` | Claude Code's tool calls are denied; Claude is told why and stops |
 
 Warning mode is the safe default for most people. Blocking mode is for when you really need a hard cap (e.g. on a shared API key).
 
@@ -925,7 +930,9 @@ kerf report --period week
 | `kerf budget show` | Show current budget and spend |
 | `kerf budget list` | Show all project budgets |
 | `kerf budget remove` | Remove budget for current project |
-| `kerf budget check` | Exit 0 if under, 2 if over (for scripts) |
+| `kerf budget check` | Exit 0 if under every limit, 2 if at or over one |
+| `kerf init --remove` | Remove kerf's hooks from Claude Code settings |
+| `kerf hook <event>` | Run a hook handler by hand (reads hook JSON on stdin) |
 | `kerf estimate "<task>"` | Estimate cost before starting |
 | `kerf estimate --compare "<task>"` | Compare Sonnet vs Opus vs Haiku |
 | `kerf audit` | Find invisible token waste |
@@ -975,10 +982,8 @@ kerf report --period week
 ├── external-additions.json          ← Optional: manually import Cursor/Copilot/etc. data
 ├── otel-sources.json                ← Optional: OpenTelemetry log file sources
 ├── session-log.jsonl                ← Hook event log (written by the notification hook)
-└── hooks/
-    ├── notification.sh              ← Logs every message (installed by kerf init)
-    ├── stop.sh                      ← Budget warning at 80%/100% (installed by kerf init)
-    └── pretool.sh                   ← Hard block when over budget (only with --enforce-budgets)
+├── spend-index.json                 ← Cache: bytes already read per transcript, cost per day
+└── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
 ```
 
 ---

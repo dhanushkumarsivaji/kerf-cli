@@ -1,0 +1,233 @@
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import type Database from "better-sqlite3";
+import dayjs from "dayjs";
+import isoWeek from "dayjs/plugin/isoWeek.js";
+import {
+  CLAUDE_PROJECTS,
+  KERF_CONFIG_FILE,
+  KERF_DB_FILE,
+  encodeClaudeProjectDir,
+  samePath,
+} from "../core/paths.js";
+import { SpendIndex, listJsonl, sessionFiles } from "./spendIndex.js";
+
+dayjs.extend(isoWeek);
+
+export type BudgetPeriod = "daily" | "weekly" | "monthly";
+export type LimitScope = "project" | "session" | "global-daily" | "run";
+
+export interface LimitStatus {
+  scope: LimitScope;
+  /** Human label, e.g. "weekly project budget". */
+  label: string;
+  limit: number;
+  spent: number;
+  percent: number;
+  over: boolean;
+  /** Command that raises or removes this limit. */
+  raise: string;
+}
+
+export interface GuardConfig {
+  /** Max USD per Claude Code session (interactive). */
+  sessionMaxUsd?: number;
+  /** Max USD per local day across all projects. */
+  globalDailyMaxUsd?: number;
+  /** Percent at which to warn (default 80). */
+  warnAtPercent?: number;
+  /** Soft landing: tell the model to wrap up at warnAtPercent (Task 4). */
+  softLanding?: boolean;
+  /** Runaway detection settings (Task 4). */
+  runaway?: { enabled?: boolean; action?: "warn" | "block" };
+}
+
+export interface GuardContext {
+  /** Project root (CLAUDE_PROJECT_DIR or cwd). */
+  projectPath: string;
+  /** Session transcript, when called from a hook. */
+  transcriptPath?: string;
+  sessionId?: string;
+}
+
+export interface GuardResult {
+  limits: LimitStatus[];
+  /** The limit closest to (or furthest over) its cap, if any. */
+  worst: LimitStatus | null;
+  warnAtPercent: number;
+  config: GuardConfig;
+}
+
+export const DEFAULT_WARN_PERCENT = 80;
+
+export function periodStartDay(period: BudgetPeriod, now = dayjs()): string {
+  const start =
+    period === "daily"
+      ? now.startOf("day")
+      : period === "weekly"
+        ? now.startOf("isoWeek" as dayjs.OpUnitType)
+        : now.startOf("month");
+  return start.format("YYYY-MM-DD");
+}
+
+/** Read the `guard` section of ~/.kerf/config.json without loading the CLI. */
+export function loadGuardConfig(path: string = KERF_CONFIG_FILE): GuardConfig {
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf-8")) as { guard?: GuardConfig };
+    return parsed.guard ?? {};
+  } catch {
+    return {};
+  }
+}
+
+interface BudgetRow {
+  path: string;
+  amount: number;
+  period: BudgetPeriod;
+}
+
+/** Cache key that changes whenever the database (or its WAL) is written. */
+function dbStamp(dbPath: string): string {
+  const parts: string[] = [];
+  for (const f of [dbPath, `${dbPath}-wal`]) {
+    try {
+      const st = statSync(f);
+      parts.push(`${st.size}:${st.mtimeMs}`);
+    } catch {
+      parts.push("-");
+    }
+  }
+  return parts.join("|");
+}
+
+/**
+ * All project budgets. Rows are cached in budget-cache.json next to the
+ * database and reused until the database changes, so the hook usually skips
+ * loading the native SQLite module. The database is opened read-only.
+ */
+export function readBudgets(dbPath: string = KERF_DB_FILE): BudgetRow[] {
+  if (!existsSync(dbPath)) return [];
+  const cachePath = join(dirname(dbPath), "budget-cache.json");
+  const stamp = dbStamp(dbPath);
+  try {
+    const cached = JSON.parse(readFileSync(cachePath, "utf-8")) as { stamp: string; rows: BudgetRow[] };
+    if (cached.stamp === stamp) return cached.rows;
+  } catch {
+    // no cache yet
+  }
+  let db: Database.Database | null = null;
+  try {
+    const BetterSqlite = createRequire(import.meta.url)("better-sqlite3") as typeof Database;
+    db = new BetterSqlite(dbPath, { readonly: true, fileMustExist: true });
+    const rows = db
+      .prepare(
+        `SELECT p.path AS path, b.amount_usd AS amount, b.period AS period
+         FROM budgets b JOIN projects p ON p.id = b.project_id
+         ORDER BY b.created_at DESC`,
+      )
+      .all() as BudgetRow[];
+    try {
+      writeFileSync(cachePath, JSON.stringify({ stamp, rows }));
+    } catch {
+      // read-only home: just skip caching
+    }
+    return rows;
+  } catch {
+    return [];
+  } finally {
+    db?.close();
+  }
+}
+
+/** Look up a project's budget read-only. Returns null when none is set. */
+export function readProjectBudget(
+  projectPath: string,
+  dbPath: string = KERF_DB_FILE,
+): { amount: number; period: BudgetPeriod } | null {
+  const row = readBudgets(dbPath).find((r) => samePath(r.path, projectPath));
+  return row ? { amount: row.amount, period: row.period } : null;
+}
+
+/** Claude Code's transcript directory for a project (handles drive-letter case). */
+export function projectTranscriptDir(projectPath: string, projectsDir: string = CLAUDE_PROJECTS): string | null {
+  const encoded = encodeClaudeProjectDir(projectPath);
+  const exact = join(projectsDir, encoded);
+  if (existsSync(exact)) return exact;
+  try {
+    const match = readdirSync(projectsDir).find((d) => d.toLowerCase() === encoded.toLowerCase());
+    return match ? join(projectsDir, match) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Spend in a project's Claude Code transcripts since the start of a budget period. */
+export function projectSpend(projectPath: string, period: BudgetPeriod, deps: GuardDeps = {}): number {
+  const index = deps.index ?? new SpendIndex();
+  const dir = projectTranscriptDir(projectPath, deps.projectsDir);
+  const files = dir ? listJsonl(dir).map((f) => index.update(f)) : [];
+  const spent = index.sum(files, periodStartDay(period, deps.now));
+  if (!deps.index) index.save();
+  return spent;
+}
+
+function status(scope: LimitScope, label: string, limit: number, spent: number, raise: string): LimitStatus {
+  const percent = limit > 0 ? (spent / limit) * 100 : 0;
+  return { scope, label, limit, spent, percent, over: spent >= limit, raise };
+}
+
+export interface GuardDeps {
+  index?: SpendIndex;
+  dbPath?: string;
+  configPath?: string;
+  projectsDir?: string;
+  now?: dayjs.Dayjs;
+}
+
+/**
+ * Evaluate every configured limit for this context. Reads transcripts
+ * incrementally through the spend index and never writes to the database.
+ */
+export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardResult {
+  const index = deps.index ?? new SpendIndex();
+  const now = deps.now ?? dayjs();
+  const projectsDir = deps.projectsDir ?? CLAUDE_PROJECTS;
+  const config = loadGuardConfig(deps.configPath);
+  const limits: LimitStatus[] = [];
+
+  const budget = readProjectBudget(ctx.projectPath, deps.dbPath);
+  if (budget) {
+    const dir = ctx.transcriptPath ? dirname(ctx.transcriptPath) : projectTranscriptDir(ctx.projectPath, projectsDir);
+    const files = dir ? listJsonl(dir).map((f) => index.update(f)) : [];
+    const spent = index.sum(files, periodStartDay(budget.period, now));
+    limits.push(
+      status("project", `${budget.period} project budget`, budget.amount, spent, `kerf budget set <usd> --period ${budget.period}`),
+    );
+  }
+
+  if (config.sessionMaxUsd !== undefined && ctx.transcriptPath) {
+    const spent = index.sum(sessionFiles(ctx.transcriptPath).map((f) => index.update(f)));
+    limits.push(status("session", "session limit", config.sessionMaxUsd, spent, "kerf guard limits --session <usd>"));
+  }
+
+  if (config.globalDailyMaxUsd !== undefined) {
+    const today = now.startOf("day");
+    const files = listJsonl(projectsDir, today.valueOf()).map((f) => index.update(f));
+    const spent = index.sum(files, today.format("YYYY-MM-DD"));
+    limits.push(status("global-daily", "daily cap (all projects)", config.globalDailyMaxUsd, spent, "kerf guard limits --daily <usd>"));
+  }
+
+  index.save();
+  const worst = limits.reduce<LimitStatus | null>((w, l) => (!w || l.percent > w.percent ? l : w), null);
+  return { limits, worst, warnAtPercent: config.warnAtPercent ?? DEFAULT_WARN_PERCENT, config };
+}
+
+export function formatUsd(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+/** One-line description of a limit, e.g. "$5.20 of $5.00 weekly project budget (104%)". */
+export function describeLimit(l: LimitStatus): string {
+  return `${formatUsd(l.spent)} of ${formatUsd(l.limit)} ${l.label} (${l.percent.toFixed(0)}%)`;
+}

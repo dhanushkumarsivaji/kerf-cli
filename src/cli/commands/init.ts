@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
-import { installHooks } from "../../hooks/installer.js";
+import { installHooks, removeHooks } from "../../hooks/installer.js";
 
 export function registerInitCommand(program: Command): void {
   program
@@ -16,7 +16,20 @@ export function registerInitCommand(program: Command): void {
     .option("--no-hooks", "Skip hook installation")
     .option("--force", "Skip confirmation prompts")
     .option("--enforce-budgets", "Install PreToolUse hook that BLOCKS Claude Code when over budget")
+    .option("--remove", "Remove kerf hooks from Claude Code settings (keeps your data)")
     .action(async (opts) => {
+      if (opts.remove) {
+        try {
+          const result = removeHooks({ global: opts.global });
+          if (result.removed.length === 0) console.log(chalk.dim(`  No kerf hooks found in ${result.settingsPath}`));
+          else console.log(chalk.green(`  Removed kerf hooks (${result.removed.join(", ")}) from ${result.settingsPath}`));
+          console.log(chalk.dim("  Your data in ~/.kerf/ was not touched."));
+        } catch (err) {
+          console.error(chalk.red(`  ${(err as Error).message}`));
+          process.exitCode = 1;
+        }
+        return;
+      }
       console.log(chalk.bold.cyan("\n  Welcome to kerf-cli!\n"));
       console.log("  Setting up cost intelligence for Claude Code...\n");
 
@@ -55,9 +68,10 @@ export function registerInitCommand(program: Command): void {
 
       // Install hooks
       if (opts.hooks !== false) {
-        console.log("\n  Install hooks? These enable:");
-        console.log("    - Real-time token tracking (Notification hook)");
-        console.log("    - Budget enforcement (Stop hook)");
+        console.log("\n  Installing Claude Code hooks:");
+        console.log("    - Stop: shows a budget warning when you near or pass a limit");
+        console.log("    - Notification: logs Claude Code notifications to ~/.kerf/session-log.jsonl");
+        if (opts.enforceBudgets) console.log("    - PreToolUse: blocks tool calls once a limit is reached");
         console.log(`\n  Hooks will be added to ${opts.global ? "~/.claude" : ".claude"}/settings.json`);
 
         try {
@@ -65,9 +79,11 @@ export function registerInitCommand(program: Command): void {
           for (const hook of result.installed) {
             console.log(chalk.green(`  Installed ${hook} hook`));
           }
-          for (const hook of result.skipped) {
-            console.log(chalk.dim(`  Skipped ${hook}`));
+          for (const hook of result.removed) {
+            console.log(chalk.dim(`  Removed ${hook} hook (not requested this time)`));
           }
+          console.log(chalk.dim(`  Hooks run: node ${result.hookScriptPath}`));
+          console.log(chalk.dim("  Safe to run again; undo with: kerf init --remove" + (opts.global ? " --global" : "")));
         } catch (err) {
           console.log(chalk.yellow(`\n  Skipped hook installation: ${err}`));
         }

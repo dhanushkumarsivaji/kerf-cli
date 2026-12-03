@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Changed: fast, cross-platform hooks (Task 2)
+- **Hooks are one Node entry point** (`dist/hook.js <event>`, also `kerf hook <event>`). The bash scripts that needed `python3`, `grep`, `sed` and `bc` are gone, along with their duplicate embedded copies. Hooks now work on Windows.
+- **No more `npx kerf-cli@latest` fallback.** A missing install fails open. `kerf init` refuses to install hooks from the npx cache.
+- **Budget check is much faster**: it reads only new transcript lines (`~/.kerf/spend-index.json`) and caches budgets, instead of re-parsing every JSONL file on each tool call. The hook adds about 50 ms over Node start-up.
+- **Hook output follows the Claude Code hooks docs.** PreToolUse returns `permissionDecision: "deny"` with a reason for Claude; Stop shows warnings with `systemMessage`. The old Stop output `{"reason": …}` was not documented as shown to anyone.
+- `kerf init` is idempotent and upgrades old hooks; new `kerf init --remove`.
+- `kerf budget check` exits 2 at the limit, not only above it, and checks every limit.
+- Fixed: project budgets never matched on Windows, or for paths containing `.` or `_`, because transcript directory names were encoded wrongly.
+- `kerf doctor` flags old bash hooks and missing hook scripts.
+- CI runs on Ubuntu, macOS and Windows.
+
 ## [3.3.1] - 2026-06-02
 
 ### Fixed

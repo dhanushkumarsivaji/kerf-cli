@@ -5,6 +5,8 @@ import { join, basename } from "node:path";
 import dayjs from "dayjs";
 import { watch } from "chokidar";
 import { CLAUDE_PROJECTS_DIR, BILLING_WINDOW_HOURS } from "./config.js";
+import { encodeClaudeProjectDir } from "./paths.js";
+import { projectTranscriptDir } from "../guard/limits.js";
 import type {
   RawJsonlMessage,
   ParsedMessage,
@@ -169,9 +171,8 @@ export function decodeProjectPath(encoded: string): string {
  * has no Claude Code session directory.
  */
 export function findJsonlFilesForProject(projectPath: string): string[] {
-  const encoded = encodeProjectPath(projectPath);
-  const projectDir = join(CLAUDE_PROJECTS_DIR, encoded);
-  return findJsonlFilesSync(projectDir);
+  const projectDir = projectTranscriptDir(projectPath, CLAUDE_PROJECTS_DIR);
+  return projectDir ? findJsonlFilesSync(projectDir) : [];
 }
 
 export async function findJsonlFiles(baseDir?: string): Promise<string[]> {

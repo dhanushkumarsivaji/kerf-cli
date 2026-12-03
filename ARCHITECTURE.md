@@ -98,10 +98,12 @@ kerf-cli/
 │   │   ├── mcpAnalyzer.ts      # MCP server token cost analysis
 │   │   └── recommendations.ts  # Actionable optimization suggestions
 │   ├── hooks/                  # Claude Code hook system
-│   │   ├── templates/
-│   │   │   ├── notification.sh # Token usage logger
-│   │   │   └── stop.sh         # Budget enforcement
-│   │   └── installer.ts        # Hook installation logic
+│   │   ├── entry.ts            # dist/hook.js: fast entry (no commander/Ink/React)
+│   │   ├── handlers.ts         # pre-tool-use / stop / notification handlers
+│   │   └── installer.ts        # Idempotent settings.json install / remove
+│   ├── guard/                  # Spend limits
+│   │   ├── spendIndex.ts       # Incremental per-transcript cost index
+│   │   └── limits.ts           # Budget + limit evaluation (read-only DB)
 │   ├── db/
 │   │   ├── schema.ts           # SQLite schema & init
 │   │   └── migrations.ts       # Database migrations
@@ -206,6 +208,21 @@ CLAUDE.md → claudeMdLinter.ts → section analysis + attention scoring
                     ↓
            recommendations.ts → prioritized actions
 ```
+
+## Hooks and the budget fast path
+
+Claude Code runs hooks as commands and passes JSON on stdin (reference: https://code.claude.com/docs/en/hooks). kerf registers the shell-form command `node "<kerf>/dist/hook.js" <event>` for `Stop`, `Notification` and (with `--enforce-budgets`) `PreToolUse`, with a 15 s timeout. There is one implementation (`src/hooks/handlers.ts`); `kerf hook <event>` calls the same code.
+
+| Event | kerf output | Effect (per the docs) |
+|-------|-------------|------------------------|
+| PreToolUse, over a limit | exit 0, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"…"},"systemMessage":"…"}` | Tool call blocked; reason shown to Claude; systemMessage shown to the user |
+| Stop, at or above warn % | exit 0, `{"systemMessage":"…"}` | Warning shown to the user. kerf never returns `decision:"block"` on Stop, because that makes Claude continue working |
+| Any error | exit 0, no stdout | Fail open |
+| Script missing | node exits 1 | Non-blocking error; tool call proceeds |
+
+`dist/hook.js` is a separate tsup entry, so a hook call never loads commander, Ink or React. Spend comes from `SpendIndex` (`~/.kerf/spend-index.json`): per transcript it stores the byte offset already read and the cost per local day, so each call reads only appended lines. Budgets come from `budget-cache.json`, refreshed when `kerf.db` or its WAL changes; SQLite is opened (read-only) only on a cache miss. `tests/hooks.test.ts` spawns the built hook and records its time over bare `node` (about 50 ms on a Windows dev machine).
+
+Claude Code names a project's transcript directory by replacing every non-alphanumeric character of the path with `-` (`D:\work\my.app` becomes `D--work-my-app`). The drive letter's case can differ, so lookups are case-insensitive. Hooks use `transcript_path` from the hook input directly.
 
 ## Model Pricing
 

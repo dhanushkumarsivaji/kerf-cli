@@ -1,57 +1,45 @@
-import { existsSync, readFileSync, writeFileSync, copyFileSync, mkdirSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 
-// Embedded hook templates (avoids runtime file path issues after tsup bundling)
-const NOTIFICATION_HOOK = `#!/bin/bash
-# kerf-cli notification hook
-KERF_LOG="\${HOME}/.kerf/session-log.jsonl"
-mkdir -p "\$(dirname "\$KERF_LOG")"
-INPUT=\$(cat)
-# Validate JSON before embedding to prevent log corruption
-if ! echo "\$INPUT" | python3 -c "import sys,json; json.load(sys.stdin)" 2>/dev/null; then
-  if ! echo "\$INPUT" | node -e "JSON.parse(require('fs').readFileSync('/dev/stdin','utf8'))" 2>/dev/null; then
-    exit 0
-  fi
-fi
-TIMESTAMP=\$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-SESSION_ID=\$(echo "\$INPUT" | grep -o '"session_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed 's/.*: *"//;s/"//')
-echo "{\\"timestamp\\":\\"\$TIMESTAMP\\",\\"session_id\\":\\"\$SESSION_ID\\",\\"event\\":\\"notification\\",\\"raw\\":\$INPUT}" >> "\$KERF_LOG"
-`;
+/**
+ * Installs kerf's Claude Code hooks into settings.json.
+ *
+ * Every hook runs the same Node entry point (dist/hook.js) with the event name
+ * as its argument; there are no shell scripts to keep in sync. Commands use
+ * the shell form `node "<abs path>" <event>`, which Claude Code runs with
+ * sh/Git Bash/PowerShell (https://code.claude.com/docs/en/hooks). If the file
+ * is missing, node exits 1, which Claude Code treats as a non-blocking error:
+ * the tool call is allowed (fail open).
+ *
+ * Installing is idempotent: existing kerf entries (including the legacy
+ * `bash ~/.kerf/hooks/*.sh` ones) are replaced, never duplicated.
+ */
 
-const STOP_HOOK = `#!/bin/bash
-# kerf-cli stop hook — budget enforcement
-KERF_BIN=\$(which kerf-cli 2>/dev/null || echo "npx kerf-cli@latest")
-BUDGET_CHECK=\$(\$KERF_BIN budget show --json 2>/dev/null)
-if [ \$? -ne 0 ] || [ -z "\$BUDGET_CHECK" ]; then
-  exit 0
-fi
-PERCENT_USED=\$(echo "\$BUDGET_CHECK" | grep -o '"percentUsed"[[:space:]]*:[[:space:]]*[0-9.]*' | head -1 | sed 's/.*: *//')
-IS_OVER=\$(echo "\$BUDGET_CHECK" | grep -o '"isOverBudget"[[:space:]]*:[[:space:]]*\\(true\\|false\\)' | head -1 | sed 's/.*: *//')
-if [ "\$IS_OVER" = "true" ]; then
-  echo '{"reason":"Budget exceeded. Run kerf-cli budget show for details."}'
-  exit 0
-fi
-if [ -n "\$PERCENT_USED" ]; then
-  THRESHOLD=80
-  OVER=\$(echo "\$PERCENT_USED > \$THRESHOLD" | bc -l 2>/dev/null || echo "0")
-  if [ "\$OVER" = "1" ]; then
-    echo "{\\"reason\\":\\"Budget warning: \$PERCENT_USED% used. Run kerf-cli budget show for details.\\"}"
-  fi
-fi
-exit 0
-`;
+export type HookEventName = "PreToolUse" | "Stop" | "Notification";
 
-const PRETOOL_HOOK = `#!/bin/bash
-# kerf-cli PreToolUse hook — blocks tool calls when over budget
-KERF_BIN=\$(which kerf-cli 2>/dev/null || which kerf 2>/dev/null || echo "npx kerf-cli@latest")
-\$KERF_BIN budget check 2>&1
-exit \$?
-`;
+const EVENT_ARG: Record<HookEventName, string> = {
+  PreToolUse: "pre-tool-use",
+  Stop: "stop",
+  Notification: "notification",
+};
+
+/** Seconds. A timed-out PreToolUse hook does not block the tool call. */
+const HOOK_TIMEOUT_SECONDS = 15;
+
+const LEGACY_HOOKS_DIR = join(homedir(), ".kerf", "hooks");
+
+interface HookHandler {
+  type: string;
+  command?: string;
+  timeout?: number;
+  [key: string]: unknown;
+}
 
 interface HookConfig {
-  matcher: string;
-  hooks: Array<{ type: string; command: string }>;
+  matcher?: string;
+  hooks: HookHandler[];
 }
 
 interface SettingsWithHooks {
@@ -59,89 +47,146 @@ interface SettingsWithHooks {
   [key: string]: unknown;
 }
 
-export function installHooks(options: { global?: boolean; force?: boolean; enforceBudgets?: boolean } = {}): {
+export interface InstallOptions {
+  global?: boolean;
+  force?: boolean;
+  enforceBudgets?: boolean;
+  /** Override the settings file (tests). */
+  settingsPath?: string;
+  /** Override the hook script location (tests). */
+  hookScriptPath?: string;
+  /** Where kerf <= 3.3 put its bash scripts (tests). */
+  legacyHooksDir?: string;
+}
+
+export interface InstallResult {
   installed: string[];
+  removed: string[];
   skipped: string[];
   settingsPath: string;
-} {
-  const settingsPath = options.global
-    ? join(homedir(), ".claude", "settings.json")
-    : join(process.cwd(), ".claude", "settings.json");
+  hookScriptPath: string;
+}
 
-  const dir = dirname(settingsPath);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
+export function settingsPathFor(opts: { global?: boolean; settingsPath?: string }): string {
+  if (opts.settingsPath) return opts.settingsPath;
+  return opts.global ? join(homedir(), ".claude", "settings.json") : join(process.cwd(), ".claude", "settings.json");
+}
+
+/** Absolute path of dist/hook.js next to the running CLI bundle. */
+export function defaultHookScriptPath(): string {
+  return fileURLToPath(new URL("./hook.js", import.meta.url));
+}
+
+/** Shell-form command for one event. Forward slashes work in every shell and in Node on Windows. */
+export function hookCommand(scriptPath: string, event: HookEventName): string {
+  return `node "${scriptPath.replace(/\\/g, "/")}" ${EVENT_ARG[event]}`;
+}
+
+/** True for any hook kerf has ever installed (current or legacy .sh). */
+export function isKerfHookCommand(command: string | undefined): boolean {
+  if (!command) return false;
+  const c = command.replace(/\\/g, "/");
+  return /kerf/i.test(c) && (/\/hook\.js"?\s/.test(c) || c.includes(".kerf/hooks/") || /\bkerf(-cli)? hook\b/.test(c));
+}
+
+function readSettings(path: string): SettingsWithHooks {
+  if (!existsSync(path)) return {};
+  const text = readFileSync(path, "utf-8");
+  if (!text.trim()) return {};
+  try {
+    return JSON.parse(text) as SettingsWithHooks;
+  } catch (err) {
+    throw new Error(
+      `${path} is not valid JSON (${(err as Error).message}). Fix the file, then run kerf init again.`,
+    );
+  }
+}
+
+function writeSettings(path: string, settings: SettingsWithHooks): void {
+  mkdirSync(dirname(path), { recursive: true });
+  if (existsSync(path)) copyFileSync(path, path + ".kerf-backup");
+  writeFileSync(path, JSON.stringify(settings, null, 2) + "\n");
+}
+
+/** Remove kerf handlers from settings.hooks in place; returns affected events. */
+function stripKerfHooks(settings: SettingsWithHooks): string[] {
+  const removed: string[] = [];
+  if (!settings.hooks) return removed;
+  for (const [event, groups] of Object.entries(settings.hooks)) {
+    let changed = false;
+    const kept: HookConfig[] = [];
+    for (const group of groups ?? []) {
+      const handlers = (group.hooks ?? []).filter((h) => !isKerfHookCommand(h.command));
+      if (handlers.length !== (group.hooks ?? []).length) changed = true;
+      if (handlers.length > 0) kept.push({ ...group, hooks: handlers });
+    }
+    if (changed) removed.push(event);
+    if (kept.length > 0) settings.hooks[event] = kept;
+    else delete settings.hooks[event];
+  }
+  if (Object.keys(settings.hooks).length === 0) delete settings.hooks;
+  return removed;
+}
+
+export function installHooks(options: InstallOptions = {}): InstallResult {
+  const settingsPath = settingsPathFor(options);
+  const hookScriptPath = options.hookScriptPath ?? defaultHookScriptPath();
+
+  if (/[\\/]_npx[\\/]/.test(hookScriptPath) && !options.force) {
+    throw new Error(
+      "kerf is running from the npx cache, which can be cleared at any time, so hooks would break. " +
+        "Install it first with `npm install -g kerf-cli`, then run `kerf init` (or pass --force to install anyway).",
+    );
+  }
+  if (!existsSync(hookScriptPath) && !options.force) {
+    throw new Error(`Hook script not found at ${hookScriptPath}. Reinstall kerf-cli (npm install -g kerf-cli).`);
   }
 
-  let settings: SettingsWithHooks = {};
-  if (existsSync(settingsPath)) {
-    const backupPath = settingsPath + ".kerf-backup";
-    copyFileSync(settingsPath, backupPath);
-    settings = JSON.parse(readFileSync(settingsPath, "utf-8"));
-  }
+  const settings = readSettings(settingsPath);
+  const before = new Set(stripKerfHooks(settings));
+  settings.hooks ??= {};
 
-  if (!settings.hooks) {
-    settings.hooks = {};
-  }
+  const events: HookEventName[] = ["Notification", "Stop"];
+  if (options.enforceBudgets) events.push("PreToolUse");
 
   const installed: string[] = [];
-  const skipped: string[] = [];
-
-  // Write hook scripts to ~/.kerf/hooks/
-  const hooksDir = join(homedir(), ".kerf", "hooks");
-  if (!existsSync(hooksDir)) {
-    mkdirSync(hooksDir, { recursive: true });
+  for (const event of events) {
+    (settings.hooks[event] ??= []).push({
+      matcher: "",
+      hooks: [{ type: "command", command: hookCommand(hookScriptPath, event), timeout: HOOK_TIMEOUT_SECONDS }],
+    });
+    installed.push(before.has(event) ? `${event} (updated)` : event);
   }
+  const removed = [...before].filter((e) => !events.includes(e as HookEventName));
 
-  const notificationPath = join(hooksDir, "notification.sh");
-  const stopPath = join(hooksDir, "stop.sh");
-  const preToolPath = join(hooksDir, "pretool.sh");
+  writeSettings(settingsPath, settings);
+  removeLegacyScripts(options.legacyHooksDir);
+  return { installed, removed, skipped: [], settingsPath, hookScriptPath };
+}
 
-  writeFileSync(notificationPath, NOTIFICATION_HOOK, { mode: 0o755 });
-  writeFileSync(stopPath, STOP_HOOK, { mode: 0o755 });
-  writeFileSync(preToolPath, PRETOOL_HOOK, { mode: 0o755 });
-
-  // Notification hook
-  if (!hasKerfHook(settings.hooks, "Notification")) {
-    addHook(settings.hooks, "Notification", notificationPath);
-    installed.push("Notification");
-  } else {
-    skipped.push("Notification (already installed)");
+export function removeHooks(options: { global?: boolean; settingsPath?: string; legacyHooksDir?: string } = {}): {
+  removed: string[];
+  settingsPath: string;
+} {
+  const settingsPath = settingsPathFor(options);
+  if (!existsSync(settingsPath)) {
+    removeLegacyScripts(options.legacyHooksDir);
+    return { removed: [], settingsPath };
   }
+  const settings = readSettings(settingsPath);
+  const removed = stripKerfHooks(settings);
+  if (removed.length > 0) writeSettings(settingsPath, settings);
+  removeLegacyScripts(options.legacyHooksDir);
+  return { removed, settingsPath };
+}
 
-  // Stop hook
-  if (!hasKerfHook(settings.hooks, "Stop")) {
-    addHook(settings.hooks, "Stop", stopPath);
-    installed.push("Stop");
-  } else {
-    skipped.push("Stop (already installed)");
-  }
-
-  // PreToolUse hook — only if --enforce-budgets opt-in
-  if (options.enforceBudgets) {
-    if (!hasKerfHook(settings.hooks, "PreToolUse")) {
-      addHook(settings.hooks, "PreToolUse", preToolPath);
-      installed.push("PreToolUse (budget enforcement)");
-    } else {
-      skipped.push("PreToolUse (already installed)");
+/** Delete the bash scripts installed by kerf <= 3.3. */
+function removeLegacyScripts(dir: string = LEGACY_HOOKS_DIR): void {
+  for (const name of ["notification.sh", "stop.sh", "pretool.sh"]) {
+    try {
+      rmSync(join(dir, name), { force: true });
+    } catch {
+      // ignore
     }
   }
-
-  writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-  return { installed, skipped, settingsPath };
-}
-
-function hasKerfHook(hooks: Record<string, HookConfig[]>, event: string): boolean {
-  const eventHooks = hooks[event] ?? [];
-  return eventHooks.some((h) => h.hooks.some((hh) => hh.command.includes("kerf")));
-}
-
-function addHook(hooks: Record<string, HookConfig[]>, event: string, scriptPath: string): void {
-  if (!hooks[event]) {
-    hooks[event] = [];
-  }
-  hooks[event].push({
-    matcher: "",
-    hooks: [{ type: "command", command: `bash ${scriptPath}` }],
-  });
 }
