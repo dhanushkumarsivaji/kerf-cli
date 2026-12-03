@@ -20,7 +20,7 @@ const PROVIDERS: Record<string, string> = {
 };
 
 /** A rate that moves by more than this factor is treated as a data error. */
-const MAX_CHANGE_FACTOR = 5;
+export const MAX_CHANGE_FACTOR = 5;
 
 interface LiteLlmEntry {
   litellm_provider?: string;
@@ -113,7 +113,7 @@ export interface PricingUpdatePlan {
   changes: RateChange[];
   added: string[];
   /** Models skipped, with the reason. */
-  skipped: Array<{ model: string; reason: string }>;
+  skipped: SkippedModel[];
 }
 
 const RATE_KEYS: Array<keyof RateSet> = ["input", "output", "cacheRead", "cacheCreation", "cacheCreation1h"];
@@ -137,13 +137,13 @@ export function planPricingUpdate(
   const merged: PricingConfig = { ...current };
   const changes: RateChange[] = [];
   const added: string[] = [];
-  const skipped: Array<{ model: string; reason: string }> = [];
+  const skipped: SkippedModel[] = [];
 
   for (const [id, ours] of Object.entries(current)) {
     const theirs = source[id];
     if (!theirs) continue;
     if (ours.schedule) {
-      skipped.push({ model: id, reason: "has a dated price schedule; kept bundled rates" });
+      skipped.push({ model: id, kind: "schedule", reason: "has a dated price schedule; kept bundled rates" });
       continue;
     }
     const next: ModelPricing = { ...ours };
@@ -158,7 +158,7 @@ export function planPricingUpdate(
       next[field] = to;
     }
     if (suspicious) {
-      skipped.push({ model: id, reason: `a rate changed by more than ${MAX_CHANGE_FACTOR}x; check it by hand` });
+      skipped.push({ model: id, kind: "factor", reason: `a rate changed by more than ${MAX_CHANGE_FACTOR}x; check it by hand` });
       continue;
     }
     changes.push(...fieldChanges);
@@ -191,4 +191,127 @@ export function planPricingUpdate(
     added: added.sort(),
     skipped,
   };
+}
+
+export interface SkippedModel {
+  model: string;
+  /** "factor": a rate moved by more than MAX_CHANGE_FACTOR; "schedule": kerf keeps its dated rates. */
+  kind: "factor" | "schedule";
+  reason: string;
+}
+
+/** A download must price at least this share of the bundled models to be trusted. */
+export const MIN_COVERAGE = 0.8;
+
+/**
+ * Share of the bundled models that a converted download prices. A truncated
+ * or reshaped file prices far fewer and is rejected as a whole.
+ */
+export function sourceCoverage(bundled: PricingFile, source: PricingConfig): { share: number; missing: string[] } {
+  const ids = Object.keys(bundled.models);
+  const missing = ids.filter((id) => !source[id]);
+  return { share: ids.length === 0 ? 1 : (ids.length - missing.length) / ids.length, missing };
+}
+
+/**
+ * Turn a parsed LiteLLM download into checked prices. Throws with an
+ * actionable message when the file as a whole cannot be trusted.
+ */
+export function convertAndCheck(bundled: PricingFile, raw: unknown): PricingConfig {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new Error("the downloaded price list is not a JSON object");
+  }
+  const source = convertLiteLlm(raw as Record<string, unknown>);
+  const { share } = sourceCoverage(bundled, source);
+  if (share < MIN_COVERAGE) {
+    throw new Error(
+      `the downloaded price list only prices ${Math.round(share * 100)}% of kerf's known models ` +
+        `(at least ${MIN_COVERAGE * 100}% expected), so it looks truncated or changed format`,
+    );
+  }
+  for (const id of Object.keys(source)) if (normalizeModelId(id) !== id) delete source[id];
+  return source;
+}
+
+/** Plan a new bundled prices.json (weekly workflow): known models only, nothing added. */
+export function planBundleUpdate(bundled: PricingFile, source: PricingConfig, asOf: string): {
+  file: PricingFile;
+  changes: RateChange[];
+  skipped: SkippedModel[];
+  newModels: string[];
+} {
+  const plan = planPricingUpdate(bundled, bundled.models, source, { asOf });
+  const models: PricingConfig = { ...bundled.models };
+  for (const c of plan.changes) models[c.model] = { ...models[c.model], [c.field]: c.to };
+  const file: PricingFile = { ...bundled, asOf: plan.changes.length > 0 ? asOf : bundled.asOf, models };
+  const newModels = Object.keys(source)
+    .filter((id) => !bundled.models[id])
+    .sort();
+  return { file, changes: plan.changes, skipped: plan.skipped, newModels };
+}
+
+/**
+ * Apply rate changes to the hand-formatted prices.json text in place, so a
+ * weekly refresh PR only touches the numbers that changed. Throws when the
+ * patched text does not parse to exactly the expected file.
+ */
+export function patchPricesJson(text: string, changes: RateChange[], expected: PricingFile): string {
+  let out = text.replace(/("asOf":\s*")[^"]*(")/, `$1${expected.asOf}$2`);
+  for (const c of changes) {
+    const keyAt = out.indexOf(`"${c.model}": {`);
+    if (keyAt < 0) throw new Error(`model ${c.model} not found in prices.json`);
+    const rest = out.slice(keyAt + c.model.length + 4);
+    const stops = [/"longContext"/, /"schedule"/, /\n {4}"/, /\n {2}\}/]
+      .map((re) => rest.search(re))
+      .filter((i) => i >= 0);
+    const regionEnd = keyAt + c.model.length + 4 + Math.min(...stops);
+    const region = out.slice(keyAt, regionEnd);
+    const fieldRe = new RegExp(`("${c.field}":\\s*)-?[0-9.eE+-]+`);
+    if (!fieldRe.test(region)) throw new Error(`field ${c.field} of ${c.model} not found in prices.json`);
+    out = out.slice(0, keyAt) + region.replace(fieldRe, `$1${c.to}`) + out.slice(regionEnd);
+  }
+  if (JSON.stringify(JSON.parse(out)) !== JSON.stringify(expected)) {
+    throw new Error("patched prices.json does not match the planned prices; update it by hand");
+  }
+  return out;
+}
+
+/** Markdown body for the weekly price-refresh pull request. */
+export function formatBundleReport(
+  plan: { changes: RateChange[]; skipped: SkippedModel[]; newModels: string[] },
+  url: string,
+): string {
+  const lines = [
+    "## Weekly price refresh",
+    "",
+    `Source: [LiteLLM price list](${url}) (MIT). Check each change against the provider's official pricing page before merging; the links are in \`src/pricing/prices.json\` under \`sources\`.`,
+    "",
+  ];
+  if (plan.changes.length === 0) lines.push("No price changes for models kerf already prices.");
+  else {
+    lines.push("| Model | Rate | Old | New |", "|---|---|---:|---:|");
+    for (const c of plan.changes) lines.push(`| ${c.model} | ${c.field} | ${c.from} | ${c.to} |`);
+  }
+  const factor = plan.skipped.filter((s) => s.kind === "factor");
+  if (factor.length > 0) {
+    lines.push("", `### Not applied: changed by more than ${MAX_CHANGE_FACTOR}x`, "");
+    for (const s of factor) lines.push(`- ${s.model}`);
+  }
+  const scheduled = plan.skipped.filter((s) => s.kind === "schedule");
+  if (scheduled.length > 0) {
+    lines.push("", "### Not checked: kerf keeps a dated price schedule", "");
+    for (const s of scheduled) lines.push(`- ${s.model}`);
+  }
+  if (plan.newModels.length > 0) {
+    lines.push(
+      "",
+      `### Models in the source that kerf does not bundle (${plan.newModels.length})`,
+      "",
+      "Not added automatically; users get them through auto-refresh. Add any that matter by hand, from the official pricing page.",
+      "",
+      plan.newModels.join(", "),
+    );
+  }
+  lines.push("", "Generated by `.github/workflows/refresh-prices.yml`.");
+  return lines.join("\n") + "\n";
 }

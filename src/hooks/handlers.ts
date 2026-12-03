@@ -5,6 +5,8 @@ import { describeLimit, evaluateGuard, type GuardDeps, type GuardResult, type Li
 import { SpendIndex } from "../guard/spendIndex.js";
 import { SessionState, detectRunaway, toolSignature } from "../guard/runaway.js";
 import { renderStatusline } from "./statusline.js";
+import { getUnknownModels } from "../pricing/registry.js";
+import { recordPendingUnknown } from "../pricing/pending.js";
 
 /**
  * Claude Code hook handlers. One Node entry point (`dist/hook.js <event>`, or
@@ -49,6 +51,8 @@ export interface HookEnv {
   deps?: GuardDeps;
   logPath?: string;
   sessionStatePath?: string;
+  /** Where to note models without a price for the next CLI refresh (unset: don't record). */
+  pendingPath?: string;
 }
 
 function projectPathFor(input: HookInput, env: HookEnv): string {
@@ -188,6 +192,18 @@ export function handleNotification(input: HookInput, env: HookEnv = {}): HookOut
 
 /** Run one hook event on raw stdin text. Never throws. */
 export function runHook(event: string, stdin: string, env: HookEnv = {}): HookOutput {
+  const out = dispatchHook(event, stdin, env);
+  if (env.pendingPath) {
+    try {
+      recordPendingUnknown(getUnknownModels(), env.pendingPath);
+    } catch {
+      // Best effort: never let bookkeeping affect the hook's answer.
+    }
+  }
+  return out;
+}
+
+function dispatchHook(event: string, stdin: string, env: HookEnv): HookOutput {
   try {
     const input = (stdin.trim() ? JSON.parse(stdin) : {}) as HookInput;
     switch (event) {

@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { KERF_PRICING_PATH } from "../core/paths.js";
+import { KERF_PRICING_CACHE, KERF_PRICING_PATH } from "../core/paths.js";
 import bundled from "./prices.json" with { type: "json" };
 import type {
   ModelPricing,
+  PricingCacheFile,
   PricingConfig,
   PricingFile,
   RateSet,
@@ -11,9 +12,9 @@ import type {
 /**
  * Model pricing registry.
  *
- * Rates come from the bundled snapshot (src/pricing/prices.json), overlaid by
- * the user's ~/.kerf/pricing.json (written by `kerf pricing update`) when it
- * exists. Lookups are exact after normalisation: there is deliberately no
+ * Rates come from three layers, lowest first: the bundled snapshot
+ * (src/pricing/prices.json), the auto-refresh cache (~/.kerf/pricing-cache.json)
+ * and the user's ~/.kerf/pricing.json (written by `kerf pricing update`). Lookups are exact after normalisation: there is deliberately no
  * prefix matching, so a newer model can never pick up an older model's price.
  * Unknown models resolve to zero rates with `unknown: true` and a warning.
  */
@@ -30,6 +31,15 @@ interface PricingTable {
   aliases: Record<string, string>;
   asOf: string;
   overridePath: string | null;
+  cache: CacheInfo | null;
+}
+
+/** Downloaded prices in effect (null when none apply). */
+export interface CacheInfo {
+  path: string;
+  fetchedAt: string;
+  /** Number of models priced from the cache. */
+  models: number;
 }
 
 let table: PricingTable | null = null;
@@ -118,19 +128,49 @@ function loadOverride(path: string): PricingFile | null {
   }
 }
 
+/** Read the auto-refresh cache. Invalid or unreadable files are ignored silently (auto-refresh reports problems). */
+export function readPricingCache(path: string): PricingCacheFile | null {
+  if (!existsSync(path)) return null;
+  try {
+    const data = JSON.parse(readFileSync(path, "utf-8")) as PricingCacheFile;
+    if (validatePricingFile(data).length > 0 || typeof data.fetchedAt !== "string") return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * (Re)load the pricing table. Tests pass `overridePath: null` to use only the
- * bundled snapshot, or a temp path to exercise overrides.
+ * The cache entries that apply on top of a bundled snapshot. A cache fetched
+ * before the bundle's `asOf` date only adds models the bundle lacks, so
+ * upgrading kerf never brings back older downloaded prices.
  */
-export function loadPricingTable(opts: { overridePath?: string | null } = {}): void {
+export function applicableCacheModels(base: PricingFile, cache: PricingCacheFile | null): PricingConfig {
+  if (!cache) return {};
+  if (cache.fetchedAt.slice(0, 10) >= base.asOf) return cache.models;
+  const out: PricingConfig = {};
+  for (const [id, entry] of Object.entries(cache.models)) if (!base.models[id]) out[id] = entry;
+  return out;
+}
+
+/**
+ * (Re)load the pricing table: bundled snapshot, then the auto-refresh cache,
+ * then the user's overrides (highest). Tests pass `overridePath: null` and
+ * `cachePath: null` to use only the bundled snapshot.
+ */
+export function loadPricingTable(opts: { overridePath?: string | null; cachePath?: string | null } = {}): void {
   const overridePath = opts.overridePath === undefined ? KERF_PRICING_PATH : opts.overridePath;
+  const cachePath = opts.cachePath === undefined ? KERF_PRICING_CACHE : opts.cachePath;
   const base = bundled as PricingFile;
+  const cache = cachePath ? readPricingCache(cachePath) : null;
+  const cacheModels = applicableCacheModels(base, cache);
   const override = overridePath ? loadOverride(overridePath) : null;
   table = {
-    models: { ...base.models, ...(override?.models ?? {}) },
+    models: { ...base.models, ...cacheModels, ...(override?.models ?? {}) },
     aliases: { ...(base.aliases ?? {}), ...(override?.aliases ?? {}) },
     asOf: override?.asOf ?? base.asOf,
     overridePath: override ? overridePath : null,
+    cache: cache && Object.keys(cacheModels).length > 0 ? { path: cachePath!, fetchedAt: cache.fetchedAt, models: Object.keys(cacheModels).length } : null,
   };
   warned.clear();
   unknownSeen.clear();
@@ -151,9 +191,21 @@ export function getPricingModels(): PricingConfig {
   return getTable().models;
 }
 
-export function getPricingInfo(): { asOf: string; overridePath: string | null; modelCount: number } {
+export function getPricingInfo(): {
+  asOf: string;
+  bundledAsOf: string;
+  overridePath: string | null;
+  cache: CacheInfo | null;
+  modelCount: number;
+} {
   const t = getTable();
-  return { asOf: t.asOf, overridePath: t.overridePath, modelCount: Object.keys(t.models).length };
+  return {
+    asOf: t.asOf,
+    bundledAsOf: (bundled as PricingFile).asOf,
+    overridePath: t.overridePath,
+    cache: t.cache,
+    modelCount: Object.keys(t.models).length,
+  };
 }
 
 export function setUnknownModelHandler(handler: UnknownModelHandler | null): void {

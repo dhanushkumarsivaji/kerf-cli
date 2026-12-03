@@ -747,7 +747,16 @@ Example output:
 
 ### Keeping prices accurate
 
-kerf ships with a price list for current Claude, OpenAI and Gemini models, taken from each provider's official pricing page (see `kerf pricing list`). Prices change, and new models appear, so:
+kerf ships with a price list for current Claude, OpenAI and Gemini models, taken from each provider's official pricing page (see `kerf pricing list`). Prices change and new models appear, so kerf keeps the list fresh on its own:
+
+- **Automatic refresh.** At most once a day, a normal command (`kerf report`, `kerf sync`, `kerf doctor`, …) downloads [LiteLLM's public price list](https://github.com/BerriAI/litellm) (one ~5 MB JSON file, MIT licensed) while it runs, and saves the prices that differ from the bundled list to `~/.kerf/pricing-cache.json`. A model kerf has no price for triggers an earlier refresh (at most once an hour, and once per model). The hook and the status line never download anything; they only note unknown models for the next command.
+- **It only downloads.** It is a plain HTTPS GET of a public file. kerf uploads nothing and sends no data about you or your usage. The first time, kerf prints a one-line notice saying so.
+- **Checked before use.** kerf ignores a download that is not valid JSON, is over 20 MB, or prices fewer than 80% of the models kerf knows. A price that moves by more than 5x keeps its old value, and kerf warns, naming the model. When offline, or behind a proxy that Node's `fetch` cannot use (Node ignores `HTTP_PROXY`), kerf keeps the last good download or the bundled prices.
+- **Turn it off** with `KERF_PRICING_AUTO_REFRESH=0`, or in `~/.kerf/config.json`: `{"pricing": {"autoRefresh": false}}`. It is also skipped when `CI=true`.
+- **Order of precedence:** your `~/.kerf/pricing.json` overrides come first, then the downloaded prices, then the bundled list. Downloaded prices older than the bundled list only add models; they never replace newer bundled prices.
+- `kerf doctor` shows the bundled price date, when prices were last downloaded, whether auto-refresh is on, and any price kept because of a 5x change.
+
+You can also refresh by hand:
 
 ```bash
 kerf pricing update --dry-run   # see what changed (downloads LiteLLM's public price list)
@@ -1071,6 +1080,9 @@ kerf report --period week
 ├── kerf.db                          ← The analytics database (all your cost data)
 ├── config.json                      ← Alert settings (channels, severity, webhook URL)
 ├── pricing.json                     ← Optional: price overrides (written by kerf pricing update)
+├── pricing-cache.json               ← Cache: prices downloaded by auto-refresh (safe to delete)
+├── pricing-refresh.json             ← Auto-refresh bookkeeping (last attempt, ETag, notice shown)
+├── unknown-models.json              ← Models the hook saw without a price, for the next refresh
 ├── external-additions.json          ← Optional: manually import Cursor/Copilot/etc. data
 ├── otel-sources.json                ← Optional: OpenTelemetry log file sources
 ├── session-log.jsonl                ← Hook event log (written by the notification hook)

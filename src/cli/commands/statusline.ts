@@ -2,6 +2,7 @@ import { Command } from "commander";
 import chalk from "chalk";
 import { emit, readStdin, runHook } from "../../hooks/handlers.js";
 import { installStatusline } from "../../hooks/installer.js";
+import { KERF_UNKNOWN_PENDING } from "../../core/paths.js";
 
 /**
  * `kerf statusline`: print the status line text for the session JSON on stdin.
@@ -17,7 +18,7 @@ export function registerStatuslineCommand(program: Command): void {
     .option("--force", "With --install: replace an existing status line")
     .action(async (opts: { install?: boolean; project?: boolean; force?: boolean }) => {
       if (!opts.install) {
-        emit(runHook("statusline", await readStdin()));
+        emit(runHook("statusline", await readStdin(), { pendingPath: KERF_UNKNOWN_PENDING }));
         return;
       }
       try {

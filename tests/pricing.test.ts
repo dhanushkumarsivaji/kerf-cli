@@ -93,7 +93,7 @@ function msg(
 }
 
 afterEach(() => {
-  loadPricingTable({ overridePath: null });
+  loadPricingTable({ overridePath: null, cachePath: null });
   setUnknownModelHandler(() => {});
 });
 
@@ -246,7 +246,7 @@ describe("~/.kerf/pricing.json override", () => {
         },
       }),
     );
-    loadPricingTable({ overridePath: path });
+    loadPricingTable({ overridePath: path, cachePath: null });
     expect(resolveModelPricing("claude-opus-5-5").input).toBe(1);
     expect(resolveModelPricing("my-model").output).toBe(4);
     expect(resolveModelPricing("claude-sonnet-5-5").input).toBe(2);
@@ -256,7 +256,7 @@ describe("~/.kerf/pricing.json override", () => {
     const path = join(dir, "bad.json");
     writeFileSync(path, JSON.stringify({ schemaVersion: 1, asOf: "x", models: { "Bad-Model-20250101": { input: -1 } } }));
     const write = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    loadPricingTable({ overridePath: path });
+    loadPricingTable({ overridePath: path, cachePath: null });
     expect(String(write.mock.calls[0][0])).toMatch(/ignoring .*bad\.json.*delete it/);
     write.mockRestore();
     expect(resolveModelPricing("claude-opus-5-5").input).toBe(4);
@@ -343,7 +343,7 @@ describe("repriceUnpriced", () => {
         models: { "later-model": { input: 2, output: 0, cacheRead: 0, cacheCreation: 0 } },
       }),
     );
-    loadPricingTable({ overridePath: path });
+    loadPricingTable({ overridePath: path, cachePath: null });
     expect(ingest.repriceUnpriced()).toEqual({ messages: 1, sessions: 1 });
     const row = db.prepare("SELECT total_cost_usd FROM sessions_meta WHERE session_id = 's1'").get() as {
       total_cost_usd: number;

@@ -10,7 +10,7 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - Data: Parse JSONL from ~/.claude/projects/, SQLite for budgets
 - Hooks: one Node entry point, dist/hook.js <event> (src/hooks/), registered in Claude settings.json or via the plugin in plugin/
 - Limits: src/guard/ (spend index, limits, kerf guard runner, runaway detection)
-- Prices: src/pricing/prices.json (bundled snapshot) + ~/.kerf/pricing.json overrides
+- Prices: src/pricing/prices.json (bundled snapshot) < ~/.kerf/pricing-cache.json (daily auto-refresh from normal commands, never the hook) < ~/.kerf/pricing.json overrides
 - Token counting: character/3.5 heuristic, Anthropic count_tokens API optional
 - Storage: ~/.kerf/kerf.db (SQLite), ~/.kerf/session-log.jsonl
 
@@ -28,7 +28,7 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - Settings: ~/.claude/settings.json (global), .claude/settings.json (project)
 - MCP config: .mcp.json (project), ~/.claude.json (user)
 - Hooks: ~/.claude/settings.json hooks[] array
-- kerf data: ~/.kerf/kerf.db, ~/.kerf/config.json, ~/.kerf/pricing.json, ~/.kerf/spend-index.json, ~/.kerf/install.json
+- kerf data: ~/.kerf/kerf.db, ~/.kerf/config.json, ~/.kerf/pricing.json, ~/.kerf/pricing-cache.json (auto-refresh), ~/.kerf/spend-index.json, ~/.kerf/install.json
 - Hook docs: https://code.claude.com/docs/en/hooks (check before changing hook output)
 
 ## Testing

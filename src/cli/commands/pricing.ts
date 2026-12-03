@@ -45,7 +45,7 @@ export function registerPricingCommand(program: Command): void {
 
   pricing
     .command("list")
-    .description("List priced models (bundled snapshot plus ~/.kerf/pricing.json)")
+    .description("List priced models (bundled snapshot, downloaded prices, then ~/.kerf/pricing.json)")
     .option("--json", "Machine-readable JSON output")
     .action((opts) => {
       const models = getPricingModels();
@@ -54,8 +54,12 @@ export function registerPricingCommand(program: Command): void {
         console.log(JSON.stringify({ ...info, models }, null, 2));
         return;
       }
-      console.log(chalk.bold.cyan(`\n  kerf pricing — USD per million tokens (as of ${info.asOf})\n`));
-      if (info.overridePath) console.log(chalk.dim(`  Overrides: ${info.overridePath}\n`));
+      console.log(chalk.bold.cyan(`\n  kerf pricing — USD per million tokens (bundled prices as of ${info.bundledAsOf})\n`));
+      if (info.cache) {
+        console.log(chalk.dim(`  Downloaded prices (${info.cache.models} models): ${info.cache.path}, fetched ${info.cache.fetchedAt}`));
+      }
+      if (info.overridePath) console.log(chalk.dim(`  Overrides: ${info.overridePath}`));
+      if (info.cache || info.overridePath) console.log();
       console.log(
         chalk.dim(
           `  ${"model".padEnd(26)}${"input".padStart(9)}${"output".padStart(9)}${"cache rd".padStart(10)}${"cache wr".padStart(10)}`,

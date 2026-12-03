@@ -7,6 +7,12 @@ import { join } from "node:path";
  */
 export const KERF_DIR = join(homedir(), ".kerf");
 export const KERF_PRICING_PATH = join(KERF_DIR, "pricing.json");
+/** Prices downloaded by auto-refresh (see src/pricing/autoRefresh.ts). */
+export const KERF_PRICING_CACHE = join(KERF_DIR, "pricing-cache.json");
+/** Auto-refresh bookkeeping: last attempt, ETag, whether the notice was shown. */
+export const KERF_PRICING_STATE = join(KERF_DIR, "pricing-refresh.json");
+/** Models the hook or status line saw without a price, for the next refresh. */
+export const KERF_UNKNOWN_PENDING = join(KERF_DIR, "unknown-models.json");
 export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");
 export const KERF_CONFIG_FILE = join(KERF_DIR, "config.json");
 export const KERF_SPEND_INDEX = join(KERF_DIR, "spend-index.json");

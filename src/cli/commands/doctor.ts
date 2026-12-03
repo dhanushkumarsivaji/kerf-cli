@@ -12,7 +12,10 @@ import {
   CLAUDE_SETTINGS_GLOBAL,
 } from "../../core/config.js";
 import { getAdapters } from "../../adapters/registry.js";
-import { isKnownModel } from "../../pricing/registry.js";
+import { getPricingInfo, isKnownModel, readPricingCache } from "../../pricing/registry.js";
+import { autoRefreshDisabledReason, readRefreshState, type RefreshState } from "../../pricing/autoRefresh.js";
+import { KERF_CONFIG_FILE, KERF_PRICING_CACHE, KERF_PRICING_STATE } from "../../core/paths.js";
+import type { PricingCacheFile } from "../../types/pricing.js";
 import { INSTALL_POINTER, isKerfHookCommand } from "../../hooks/installer.js";
 
 type Status = "ok" | "fail" | "warn";
@@ -169,6 +172,16 @@ function runChecks(): Check[] {
       // messages table missing: reported by the schema check above
     }
   }
+
+  // 4c. Where prices come from and whether auto-refresh works
+  checks.push(
+    pricesCheck({
+      info: getPricingInfo(),
+      cache: readPricingCache(KERF_PRICING_CACHE),
+      state: readRefreshState(KERF_PRICING_STATE),
+      disabled: autoRefreshDisabledReason(process.env, KERF_CONFIG_FILE),
+    }),
+  );
 
   // 5. Hooks installed in Claude settings (global or this project), and runnable
   {
@@ -365,6 +378,44 @@ function runChecks(): Check[] {
 
   if (db) db.close();
   return checks;
+}
+
+/** The "Prices" doctor check: price dates, source, auto-refresh state. */
+export function pricesCheck(input: {
+  info: ReturnType<typeof getPricingInfo>;
+  cache: PricingCacheFile | null;
+  state: RefreshState;
+  disabled: string | null;
+  now?: Date;
+}): Check {
+  const { info, cache, state, disabled } = input;
+  const now = input.now ?? new Date();
+  const parts = [`bundled prices as of ${info.bundledAsOf}`];
+  if (info.cache) {
+    parts.push(`downloaded ${dayjs(info.cache.fetchedAt).format("YYYY-MM-DD HH:mm")} from LiteLLM (${info.cache.models} models differ from the bundle)`);
+  } else if (cache) {
+    parts.push("downloaded prices are older than this kerf version, so the bundled prices apply");
+  }
+  if (info.overridePath) parts.push(`your overrides: ${info.overridePath}`);
+  parts.push(disabled ? `auto-refresh off (${disabled})` : "auto-refresh on (once a day)");
+  if (state.lastAttemptAt) {
+    parts.push(`last refresh ${dayjs(state.lastAttemptAt).format("YYYY-MM-DD HH:mm")}: ${state.lastResult ?? "unknown"}${state.lastError ? ` (${state.lastError})` : ""}`);
+  }
+  const rejected = cache?.rejected ?? [];
+  if (rejected.length > 0) parts.push(`kept old prices for ${rejected.map((r) => r.model).join(", ")} (changed by more than 5x)`);
+
+  const lastSuccess = state.lastSuccessAt ? Date.parse(state.lastSuccessAt) : NaN;
+  const staleDays = Number.isNaN(lastSuccess) ? Infinity : (now.getTime() - lastSuccess) / 86_400_000;
+  let status: Status = "ok";
+  let fix: string | undefined;
+  if (!disabled && state.lastResult === "failed" && staleDays > 7) {
+    status = "warn";
+    fix = "Check your network or proxy (Node's fetch ignores HTTP_PROXY), then run kerf pricing update";
+  } else if (rejected.length > 0) {
+    status = "warn";
+    fix = "kerf pricing update --dry-run, then set the price in ~/.kerf/pricing.json if the new one is right";
+  }
+  return { name: "Prices", status, message: parts.join("; "), fix };
 }
 
 function symbolFor(s: Status): string {

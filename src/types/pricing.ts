@@ -43,6 +43,17 @@ export interface PricingFile {
   models: PricingConfig;
 }
 
+/**
+ * ~/.kerf/pricing-cache.json, written by auto-refresh. Only entries that
+ * differ from the bundled snapshot are stored.
+ */
+export interface PricingCacheFile extends PricingFile {
+  /** ISO timestamp of the download these prices came from. */
+  fetchedAt: string;
+  /** Downloaded prices that were not used, with the reason (e.g. a >5x change). */
+  rejected?: Array<{ model: string; reason: string }>;
+}
+
 export interface CostBreakdown {
   inputCost: number;
   outputCost: number;

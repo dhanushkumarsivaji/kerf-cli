@@ -77,7 +77,7 @@ kerf-cli/
 │   │       ├── ContextBar.tsx  # Context window fill bar
 │   │       ├── BudgetAlert.tsx # Budget threshold warnings
 │   │       └── EstimateCard.tsx# Pre-flight estimate display
-│   ├── pricing/                # prices.json snapshot, registry (lookup), update (LiteLLM)
+│   ├── pricing/                # prices.json snapshot, registry (lookup), update (LiteLLM), autoRefresh, pending
 │   ├── core/                   # Business logic
 │   │   ├── parser.ts           # Claude Code JSONL parser
 │   │   ├── ingest.ts           # Adapter-driven SQLite ingest (writeSession)
@@ -276,7 +276,25 @@ Both run in the PreToolUse handler, only when enabled in `config.json` `guard` (
 
 ## Model Pricing
 
-Rates are data, not code. The bundled snapshot is `src/pricing/prices.json` (USD per million tokens, with the source URL and `asOf` date). `src/pricing/registry.ts` loads it and overlays `~/.kerf/pricing.json` when present (written by `kerf pricing update`, or by hand).
+Rates are data, not code. `src/pricing/registry.ts` builds the table from three layers, lowest first:
+
+1. The bundled snapshot `src/pricing/prices.json` (USD per million tokens, with source URLs and an `asOf` date).
+2. `~/.kerf/pricing-cache.json`, written by auto-refresh. Only entries that differ from the bundle are stored. If it was fetched before the bundle's `asOf` date (kerf was upgraded since), only models the bundle lacks are used, so an upgrade never brings back older prices.
+3. `~/.kerf/pricing.json`, the user's overrides (`kerf pricing update`, or by hand).
+
+**Auto-refresh** lives in `src/pricing/autoRefresh.ts` and is wired in through `src/cli/autoRefresh.ts` and `src/cli/index.ts`.
+- **When it runs.** A commander `preAction` hook starts `maybeStartAutoRefresh()` alongside every command except `hook`, `statusline`, `mcp` and `pricing`. After the command, `finishAutoRefresh()` waits for it, prints warnings and re-costs $0 messages.
+- **When it is due.** Either 24 h have passed since the last attempt, or there is an unknown model that has not triggered a refresh yet and the last attempt was over an hour ago. Unknown models come from the command itself, or from the hook, which notes them in `~/.kerf/unknown-models.json` through the tiny `src/pricing/pending.ts`.
+- **The download** uses `If-None-Match`, a 10 s timeout and a 20 MB cap.
+- **Checks.** `convertAndCheck` rejects non-objects and files that price under 80% of the bundled models. `planPricingUpdate` (the same code as `kerf pricing update`, with `all: true`) compares against the bundle plus the previous cache and keeps the old rate on a >5x move.
+- **State** is kept in `~/.kerf/pricing-refresh.json`: last attempt, success, result and error, the ETag, whether the notice was shown, and which unknown models were tried.
+- **Switches:** `KERF_PRICING_AUTO_REFRESH=0`, config `pricing.autoRefresh: false`, `CI=true`.
+- The hook bundle (`dist/hook.js`) contains no download code.
+
+**Weekly bundle refresh.** `.github/workflows/refresh-prices.yml` runs `npm run pricing:bundle` (`scripts/refresh-bundle.ts`, compiled by tsup into `.build-scripts/`).
+- `planBundleUpdate` updates known models only.
+- `patchPricesJson` edits just the changed numbers and `asOf` in the hand-formatted file, then checks that the result parses to exactly the planned prices.
+- The workflow then opens or updates a PR from `chore/refresh-prices`, with the Markdown from `formatBundleReport` as the body.
 
 **Lookup rules** (`lookupModelPricing` / `resolveModelPricing`):
 
@@ -307,6 +325,9 @@ OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters spl
 | `~/.kerf/kerf.db` | SQLite database (budgets, usage; `tool`-tagged) |
 | `~/.kerf/config.json` | Alert configuration |
 | `~/.kerf/pricing.json` | Optional price overrides (`kerf pricing update`) |
+| `~/.kerf/pricing-cache.json` | Prices downloaded by auto-refresh |
+| `~/.kerf/pricing-refresh.json` | Auto-refresh state (last attempt, ETag, notice shown) |
+| `~/.kerf/unknown-models.json` | Unknown models noted by the hook for the next refresh |
 | `~/.kerf/external-additions.json` | External usage import (Cursor/Copilot/…) |
 | `~/.kerf/otel-sources.json` | OpenTelemetry log source mapping |
 | `~/.kerf/session-log.jsonl` | kerf-cli hook event log |

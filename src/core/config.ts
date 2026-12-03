@@ -66,6 +66,8 @@ export interface KerfConfigFile {
   guard?: GuardConfig;
   /** Overrides for the context-window estimates. */
   context?: Partial<ContextEstimates>;
+  /** Price settings. `autoRefresh: false` stops the daily price download (src/pricing/autoRefresh.ts). */
+  pricing?: { autoRefresh?: boolean };
 }
 
 /** Context-window estimates: defaults overlaid with config.json "context" (positive numbers only). */

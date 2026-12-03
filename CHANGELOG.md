@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: automatic price refresh
+- Normal commands refresh prices from LiteLLM's public price list at most once a day, while the command runs, into `~/.kerf/pricing-cache.json`. Only prices that differ from the bundle are stored. The refresh never runs from the hook, status line, MCP server or `kerf pricing`. It sends the ETag, so an unchanged file is not downloaded again.
+- A model without a price triggers an earlier refresh (at most once an hour, once per model). The hook and the status line note such models in `~/.kerf/unknown-models.json` instead of downloading. After new prices arrive, messages stored at $0 are re-costed.
+- Downloads are checked: the file must be a valid JSON object of at most 20 MB, price at least 80% of known models, and contain valid rates. A rate that moves by more than 5x keeps its old value, with a warning naming the model. If a download fails, the previous prices are kept.
+- On by default, with a one-time notice of what is downloaded and from where. Turn it off with `KERF_PRICING_AUTO_REFRESH=0` or `{"pricing": {"autoRefresh": false}}` in config.json. It is also off when `CI=true`.
+- Prices now come from three layers: bundled < downloaded < `~/.kerf/pricing.json`. A download older than the bundled prices only adds models.
+- New `kerf doctor` "Prices" check: bundled price date, last download, whether auto-refresh is on (and why not), last result, and prices kept because of a 5x change. `kerf pricing list` shows the downloaded layer.
+- Weekly workflow `.github/workflows/refresh-prices.yml` and `npm run pricing:bundle`: update the bundled `prices.json` (known models only; only the changed numbers are edited, so the formatting is kept) and open or update a pull request. The PR lists the changes, the >5x changes that were skipped, and models not in the bundle. It needs the repository setting "Allow GitHub Actions to create and approve pull requests". PRs opened with `GITHUB_TOKEN` do not trigger CI, so the job runs lint, tests and build itself.
+
 ### Changed — accurate model prices (Task 1)
 - Prices moved out of code into `src/pricing/prices.json`, checked against the official Anthropic, OpenAI and Google pricing pages on 2026-12-02. Adds every current Claude model (Opus/Sonnet/Haiku 4.x–5.5, Fable, Mythos), GPT-5.x, GPT-6.x and current Gemini models, with Haiku 5.5 / OpenAI / Gemini Pro long-context tiers, Anthropic 1-hour and OpenAI 12-hour cache-write rates, and Gemini's scheduled 2027-01-01 price change.
 - **Unknown models are no longer priced as Sonnet 4.** They count as $0, print a warning naming the model, and appear in `kerf doctor`.
