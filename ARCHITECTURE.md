@@ -276,7 +276,43 @@ So the native figure includes sub-agents, and kerf's side must include them too:
 - Results go to `~/.kerf/cross-check.json` as `last` plus `mismatches` per model. An unchanged OK result is rewritten at most once a minute.
 - `src/cli/index.ts` prints `takeCrossCheckWarnings()` after normal commands, once per model per week (`warned`). `kerf doctor` reports the last result and the past week's mismatches.
 
-One unexplained observation, noted because live limits depend on transcripts: two interactive sessions started from a script in a separate console window, with an initial prompt, never wrote their main transcript before they were stopped. Normal interactive sessions and `-p` runs wrote theirs as they went.
+### Sessions that save no transcript
+
+**Cause** (measured on Claude Code 2.x, five interactive variants checked while running):
+
+| Variant | Transcript |
+|---|---|
+| Environment inherited from a Claude Code session | none |
+| + `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` | written |
+| Clean environment | written |
+| Only `CLAUDE_CODE_CHILD_SESSION` removed | written |
+| Only `CLAUDE_CODE_CHILD_SESSION` kept | none |
+
+**What the docs say** ([env-vars](https://code.claude.com/docs/en/env-vars)):
+
+- A nested interactive `claude` is excluded from resume and history, and `-p` sessions still persist.
+- `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` forces persistence.
+- `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` stops transcripts in any mode, and `--no-session-persistence` does the same in `-p` mode ([cli-reference](https://code.claude.com/docs/en/cli-reference)).
+- `CLAUDE_CONFIG_DIR` moves everything.
+- The transcript "is written asynchronously and may lag" ([hooks](https://code.claude.com/docs/en/hooks)).
+
+**Detection** (`src/guard/transcriptWatch.ts`):
+
+- It goes by the file, because every process a session starts, kerf's hook included, sees `CLAUDE_CODE_CHILD_SESSION=1`.
+- `checkTranscript()` costs one `existsSync` on the normal path. A missing file is recorded at first sight in `~/.kerf/no-transcript.json`, and confirmed after `GRACE_MS` (30 s) if it is still missing and (status line only) Claude Code's cost is above $0.
+- The hook passes `markWarned` and shows `noTranscriptMessage()` once per session as a `systemMessage`. The status line appends `· no transcript`.
+- A transcript that appears later marks the record resolved, or drops it if it was never confirmed.
+- `kerf doctor` runs `transcriptsCheck()`.
+
+**Counting native-only sessions** (`nativeOnlySessions()` in `src/guard/nativeCost.ts`). A native figure counts only while its `transcriptPath` does not exist, so a session is never counted from both sources.
+
+- `nativeOnlySpend()` adds these sessions to project budgets (matched by transcript folder or `projectPath`) and to the daily cap, on the local day of the last update. The limit is then labelled `price table + native`.
+- `IngestService.ingestNativeOnly()` (run by `kerf sync` and `ingestAll`) upserts one `messages` row per session: `message_id = native:<session>`, `cost_source = 'native'`, no tokens. It deletes that row once the transcript exists, before or after the adapter ingests the transcript, so it can briefly undercount but never double count. Migration 5 adds `cost_source` to `messages` and `sessions_meta`.
+- Native files without a transcript are kept 45 days; others 7.
+
+**`kerf guard`** (`needsForcedPersistence()` in `runner.ts`): when `CLAUDE_CODE_CHILD_SESSION=1` and the force variable is unset, it sets `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` in the child's environment and logs one line. Side effect: the session appears in `claude --resume`.
+
+**`CLAUDE_CONFIG_DIR`:** `claudeConfigDir()` in `src/core/paths.ts` is the single source for Claude Code's folder. A test fails if any other source file hardcodes `homedir(), ".claude"`.
 
 ## Claude Code plugin
 
@@ -364,6 +400,7 @@ OpenAI/Codex report `input_tokens` inclusive of the cached portion; adapters spl
 | `~/.kerf/unknown-models.json` | Unknown models noted by the hook for the next refresh |
 | `~/.kerf/native/<session>.json` | Claude Code's own session cost, saved by the status line |
 | `~/.kerf/cross-check.json` | Last native vs price-table comparison and mismatches per model |
+| `~/.kerf/no-transcript.json` | Live sessions whose transcript never appeared |
 | `~/.kerf/external-additions.json` | External usage import (Cursor/Copilot/…) |
 | `~/.kerf/otel-sources.json` | OpenTelemetry log source mapping |
 | `~/.kerf/session-log.jsonl` | kerf-cli hook event log |

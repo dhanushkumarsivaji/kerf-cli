@@ -20,6 +20,23 @@ import { describeLimit, evaluateGuard, formatUsd, type GuardDeps, type LimitStat
 export const EXIT_LIMIT = 3;
 export const EXIT_CANNOT_START = 125;
 
+/**
+ * An interactive `claude` started from inside another Claude Code session
+ * inherits CLAUDE_CODE_CHILD_SESSION=1 and saves no transcript (measured on
+ * Claude Code 2.x; https://code.claude.com/docs/en/env-vars), so kerf
+ * could not see the run's spend. CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1
+ * makes it save one. Side effect: such a session then also appears in
+ * `claude --resume` and `--continue`.
+ */
+export const FORCE_PERSISTENCE_ENV = "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE";
+export const FORCED_PERSISTENCE_NOTICE =
+  "kerf guard: started from inside a Claude Code session, so set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 for this command; " +
+  "without it Claude Code would save no transcript and kerf could not see the run's spend. It also makes the session appear in claude --resume.";
+
+export function needsForcedPersistence(env: NodeJS.ProcessEnv): boolean {
+  return env.CLAUDE_CODE_CHILD_SESSION === "1" && !env[FORCE_PERSISTENCE_ENV];
+}
+
 export interface GuardRunOptions {
   maxUsd: number;
   command: string[];
@@ -133,7 +150,11 @@ export async function runGuarded(opts: GuardRunOptions): Promise<GuardRunResult>
 
   const { argv, added } = opts.native === false ? { argv: opts.command, added: false } : withNativeBudget(opts.command, opts.maxUsd);
   const { state, path: runPath } = startRun(opts.maxUsd, cwd, { ...deps, index });
-  const env = { ...(opts.env ?? process.env), [RUN_ENV]: runPath };
+  const env: NodeJS.ProcessEnv = { ...(opts.env ?? process.env), [RUN_ENV]: runPath };
+  if (needsForcedPersistence(env)) {
+    env[FORCE_PERSISTENCE_ENV] = "1";
+    log(FORCED_PERSISTENCE_NOTICE);
+  }
   const spec = buildSpawn(argv, env);
 
   let child: ChildProcess;

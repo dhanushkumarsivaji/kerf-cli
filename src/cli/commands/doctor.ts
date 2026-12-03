@@ -14,7 +14,15 @@ import {
 import { getAdapters } from "../../adapters/registry.js";
 import { getPricingInfo, isKnownModel, readPricingCache } from "../../pricing/registry.js";
 import { autoRefreshDisabledReason, readRefreshState, type RefreshState } from "../../pricing/autoRefresh.js";
-import { KERF_CONFIG_FILE, KERF_CROSS_CHECK, KERF_PRICING_CACHE, KERF_PRICING_STATE } from "../../core/paths.js";
+import {
+  CLAUDE_DIR,
+  KERF_CONFIG_FILE,
+  KERF_CROSS_CHECK,
+  KERF_NO_TRANSCRIPT,
+  KERF_PRICING_CACHE,
+  KERF_PRICING_STATE,
+} from "../../core/paths.js";
+import { recentMissingTranscripts, type MissingTranscript } from "../../guard/transcriptWatch.js";
 import type { PricingCacheFile } from "../../types/pricing.js";
 import {
   WARN_AGAIN_MS,
@@ -34,9 +42,8 @@ interface Check {
   fix?: string;
 }
 
-const CLAUDE_DIR = join(homedir(), ".claude");
 const KERF_DIR = join(homedir(), ".kerf");
-const LATEST_MIGRATION = 3;
+const LATEST_MIGRATION = 5;
 
 function jsonlExists(dir: string): boolean {
   if (!existsSync(dir)) return false;
@@ -192,6 +199,9 @@ function runChecks(): Check[] {
 
   // 4d. Last comparison of Claude Code's own cost with kerf's price table
   checks.push(crossCheckCheck(readCrossCheckState(KERF_CROSS_CHECK), readCrossCheckSettings(KERF_CONFIG_FILE)));
+
+  // 4e. Sessions that save no transcript, and environment that causes it
+  checks.push(transcriptsCheck(recentMissingTranscripts(KERF_NO_TRANSCRIPT, Date.now() - 7 * 86_400_000), process.env, CLAUDE_DIR));
 
   // 5. Hooks installed in Claude settings (global or this project), and runnable
   {
@@ -426,6 +436,41 @@ export function pricesCheck(input: {
     fix = "kerf pricing update --dry-run, then set the price in ~/.kerf/pricing.json if the new one is right";
   }
   return { name: "Prices", status, message: parts.join("; "), fix };
+}
+
+/** The "Transcripts" doctor check (src/guard/transcriptWatch.ts). */
+export function transcriptsCheck(missing: MissingTranscript[], env: NodeJS.ProcessEnv, claudeDir: string): Check {
+  const name = "Transcripts";
+  const warnings: string[] = [];
+  const fixes: string[] = [];
+  if (missing.length > 0) {
+    const list = missing
+      .map((m) => {
+        const cost = m.nativeUsd !== undefined ? ` $${m.nativeUsd.toFixed(2)} (native)` : "";
+        return `${m.sessionId.slice(0, 8)} in ${m.projectPath ?? "unknown project"}${cost}`;
+      })
+      .join(", ");
+    warnings.push(
+      `${missing.length} session(s) in the last 7 days saved no transcript: ${list}. kerf counts them only by Claude Code's own figure, and only while kerf's status line runs`,
+    );
+    fixes.push("start Claude Code from a normal terminal, not one opened from inside a Claude Code session, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1");
+  }
+  if (env.CLAUDE_CODE_SKIP_PROMPT_HISTORY === "1") {
+    warnings.push("CLAUDE_CODE_SKIP_PROMPT_HISTORY=1 is set in this shell: Claude Code started here saves no transcripts");
+    fixes.push("unset CLAUDE_CODE_SKIP_PROMPT_HISTORY");
+  }
+  if (env.CLAUDE_CODE_CHILD_SESSION === "1" && !env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE) {
+    warnings.push(
+      "this shell was started from inside a Claude Code session (CLAUDE_CODE_CHILD_SESSION=1): an interactive claude started here saves no transcript (claude -p and kerf guard runs are fine)",
+    );
+    fixes.push("use a normal terminal, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 (the session then also appears in claude --resume)");
+  }
+  const info = [`reading transcripts from ${claudeDir}${env.CLAUDE_CONFIG_DIR ? " (CLAUDE_CONFIG_DIR)" : ""}`];
+  if (env.CLAUDE_CODE_PROJECT_DIR_NAME) {
+    info.push(`CLAUDE_CODE_PROJECT_DIR_NAME=${env.CLAUDE_CODE_PROJECT_DIR_NAME}: sessions started from this shell are stored under that project folder name`);
+  }
+  if (warnings.length === 0) return { name, status: "ok", message: info.join("; ") };
+  return { name, status: "warn", message: [...warnings, ...info].join("; "), fix: fixes.join("; or ") };
 }
 
 /** The "Price cross-check" doctor check. */

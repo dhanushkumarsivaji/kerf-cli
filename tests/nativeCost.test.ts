@@ -50,6 +50,7 @@ describe("reading Claude Code's own cost from status line input", () => {
       transcriptPath: sb.transcript("s1"),
       model: "claude-opus-5-5",
       fastMode: false,
+      projectPath: sb.projectPath,
       at: "2026-12-03T00:00:00.000Z",
     });
   });
@@ -109,15 +110,27 @@ describe("saving and reading the native cost file", () => {
     expect(readdirSync(dir)).toEqual(["abc-123.json"]); // atomic write left no temp file
   });
 
-  it("normal commands prune files older than 7 days", () => {
+  it("normal commands prune files older than 7 days once the transcript exists", () => {
     const dir = tmp();
-    saveNativeCost(n({ sessionId: "old" }), dir);
-    saveNativeCost(n({ sessionId: "new" }), dir);
+    const transcript = join(dir, "old.jsonl");
+    writeFileSync(transcript, "");
+    saveNativeCost(n({ sessionId: "old", transcriptPath: transcript }), dir);
+    saveNativeCost(n({ sessionId: "new", transcriptPath: transcript }), dir);
     const old = new Date("2026-11-01T00:00:00Z");
     utimesSync(join(dir, "old.json"), old, old);
     expect(pruneNativeCosts(dir, new Date("2026-12-03T00:00:00Z"))).toBe(1);
-    expect(readdirSync(dir)).toEqual(["new.json"]);
+    expect(readdirSync(dir).sort()).toEqual(["new.json", "old.jsonl"]);
     expect(pruneNativeCosts(join(dir, "missing"))).toBe(0);
+  });
+
+  it("a session with no transcript keeps its native figure for 45 days (monthly budgets)", () => {
+    const dir = tmp();
+    saveNativeCost(n({ sessionId: "month", transcriptPath: join(dir, "none-1.jsonl") }), dir);
+    saveNativeCost(n({ sessionId: "ancient", transcriptPath: join(dir, "none-2.jsonl") }), dir);
+    utimesSync(join(dir, "month.json"), new Date("2026-11-01T00:00:00Z"), new Date("2026-11-01T00:00:00Z"));
+    utimesSync(join(dir, "ancient.json"), new Date("2026-10-01T00:00:00Z"), new Date("2026-10-01T00:00:00Z"));
+    expect(pruneNativeCosts(dir, new Date("2026-12-03T00:00:00Z"))).toBe(1);
+    expect(readdirSync(dir)).toEqual(["month.json"]);
   });
 });
 

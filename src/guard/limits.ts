@@ -14,7 +14,15 @@ import {
 import { SpendIndex, listJsonl, sessionFiles } from "./spendIndex.js";
 import { RUN_ENV, loadRun, runSpend } from "./run.js";
 import { activeOverride, type Override } from "./override.js";
-import { NATIVE_SOURCE, TABLE_SOURCE, readNativeCost, type CostSource, type NativeCost } from "./nativeCost.js";
+import {
+  MIXED_SOURCE,
+  NATIVE_SOURCE,
+  TABLE_SOURCE,
+  nativeOnlySessions,
+  readNativeCost,
+  type CostSource,
+  type NativeCost,
+} from "./nativeCost.js";
 
 dayjs.extend(isoWeek);
 
@@ -231,6 +239,33 @@ export interface GuardDeps {
   nativeDir?: string;
   /** Cross-check state file (default ~/.kerf/cross-check.json). */
   crossCheckPath?: string;
+  /** Sessions with no transcript (default ~/.kerf/no-transcript.json). */
+  noTranscriptPath?: string;
+}
+
+/**
+ * Spend of sessions that have no transcript, counted by Claude Code's own
+ * figure (src/guard/nativeCost.ts nativeOnlySessions: only while no
+ * transcript exists, so never on top of transcript spend). A session counts
+ * on the local day of its last update. `project` matches the session's
+ * transcript folder or its project path.
+ */
+export function nativeOnlySpend(
+  filter: { sinceDay: string; transcriptDir?: string | null; projectPath?: string },
+  nativeDir?: string,
+): number {
+  const sinceMs = dayjs(filter.sinceDay).startOf("day").valueOf();
+  let usd = 0;
+  for (const n of nativeOnlySessions(nativeDir, sinceMs)) {
+    if (dayjs(n.at).format("YYYY-MM-DD") < filter.sinceDay) continue;
+    if (filter.transcriptDir !== undefined || filter.projectPath !== undefined) {
+      const inDir = filter.transcriptDir ? samePath(dirname(n.transcriptPath), filter.transcriptDir) : false;
+      const inProject = filter.projectPath && n.projectPath ? samePath(n.projectPath, filter.projectPath) : false;
+      if (!inDir && !inProject) continue;
+    }
+    usd += n.usd;
+  }
+  return usd;
 }
 
 /**
@@ -248,9 +283,18 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
   if (budget) {
     const dir = ctx.transcriptPath ? dirname(ctx.transcriptPath) : projectTranscriptDir(ctx.projectPath, projectsDir);
     const files = dir ? listJsonl(dir).map((f) => index.update(f)) : [];
-    const spent = index.sum(files, periodStartDay(budget.period, now));
+    const since = periodStartDay(budget.period, now);
+    const extra = nativeOnlySpend({ sinceDay: since, transcriptDir: dir, projectPath: ctx.projectPath }, deps.nativeDir);
+    const spent = index.sum(files, since) + extra;
     limits.push(
-      status("project", `${budget.period} project budget`, budget.amount, spent, `kerf budget set <usd> --period ${budget.period}`),
+      status(
+        "project",
+        `${budget.period} project budget`,
+        budget.amount,
+        spent,
+        `kerf budget set <usd> --period ${budget.period}`,
+        extra > 0 ? MIXED_SOURCE : TABLE_SOURCE,
+      ),
     );
   }
 
@@ -266,8 +310,11 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
   if (config.globalDailyMaxUsd !== undefined) {
     const today = now.startOf("day");
     const files = listJsonl(projectsDir, today.valueOf()).map((f) => index.update(f));
-    const spent = index.sum(files, today.format("YYYY-MM-DD"));
-    limits.push(status("global-daily", "daily cap (all projects)", config.globalDailyMaxUsd, spent, "kerf guard limits --daily <usd>"));
+    const extra = nativeOnlySpend({ sinceDay: today.format("YYYY-MM-DD") }, deps.nativeDir);
+    const spent = index.sum(files, today.format("YYYY-MM-DD")) + extra;
+    limits.push(
+      status("global-daily", "daily cap (all projects)", config.globalDailyMaxUsd, spent, "kerf guard limits --daily <usd>", extra > 0 ? MIXED_SOURCE : TABLE_SOURCE),
+    );
   }
 
   const runPath = deps.runPath ?? process.env[RUN_ENV];

@@ -22,10 +22,18 @@ import { KERF_NATIVE_DIR, samePath } from "../core/paths.js";
 
 export const NATIVE_SOURCE = "native";
 export const TABLE_SOURCE = "price table";
-export type CostSource = typeof NATIVE_SOURCE | typeof TABLE_SOURCE;
+export const MIXED_SOURCE = "price table + native";
+/** "price table + native": transcripts plus sessions that have no transcript (counted by Claude Code's own figure). */
+export type CostSource = typeof NATIVE_SOURCE | typeof TABLE_SOURCE | typeof MIXED_SOURCE;
 
-/** Files older than this are deleted by normal commands. */
+/** Files older than this are deleted by normal commands once the session's transcript exists. */
 export const NATIVE_MAX_AGE_DAYS = 7;
+/**
+ * A session with no transcript has only this figure, so it is kept longer:
+ * long enough for monthly project budgets (and `kerf sync` copies it into
+ * history before then).
+ */
+export const NATIVE_ONLY_MAX_AGE_DAYS = 45;
 
 export interface NativeCost {
   sessionId: string;
@@ -33,6 +41,8 @@ export interface NativeCost {
   transcriptPath: string;
   model?: string;
   fastMode?: boolean;
+  /** Project folder (workspace.project_dir or cwd from the status line input). */
+  projectPath?: string;
   /** ISO time the status line last reported this figure. */
   at: string;
 }
@@ -52,6 +62,8 @@ export function nativeCostFromStatusline(input: unknown, now: Date = new Date())
     cost?: { total_cost_usd?: unknown };
     model?: { id?: unknown };
     fast_mode?: unknown;
+    cwd?: unknown;
+    workspace?: { project_dir?: unknown };
   };
   const usd = i.cost?.total_cost_usd;
   if (typeof i.session_id !== "string" || typeof i.transcript_path !== "string") return null;
@@ -60,6 +72,8 @@ export function nativeCostFromStatusline(input: unknown, now: Date = new Date())
   const out: NativeCost = { sessionId: i.session_id, usd, transcriptPath: i.transcript_path, at: now.toISOString() };
   if (typeof i.model?.id === "string") out.model = i.model.id;
   if (typeof i.fast_mode === "boolean") out.fastMode = i.fast_mode;
+  const project = typeof i.workspace?.project_dir === "string" ? i.workspace.project_dir : typeof i.cwd === "string" ? i.cwd : undefined;
+  if (project) out.projectPath = project;
   return out;
 }
 
@@ -79,7 +93,14 @@ export function saveNativeCost(n: NativeCost, dir: string = KERF_NATIVE_DIR): vo
   const path = fileFor(n.sessionId, dir);
   if (!path) return;
   const prev = existsSync(path) ? readFile(path) : null;
-  if (prev && prev.usd === n.usd && prev.model === n.model && prev.fastMode === n.fastMode && prev.transcriptPath === n.transcriptPath) {
+  if (
+    prev &&
+    prev.usd === n.usd &&
+    prev.model === n.model &&
+    prev.fastMode === n.fastMode &&
+    prev.transcriptPath === n.transcriptPath &&
+    prev.projectPath === n.projectPath
+  ) {
     return;
   }
   writeJsonAtomic(path, n);
@@ -98,16 +119,53 @@ export function readNativeCost(sessionId: string | undefined, transcriptPath: st
   return n;
 }
 
-/** Delete saved figures older than `maxAgeDays`. Returns how many were removed. */
+/** Every saved native figure, optionally only those updated since `sinceMs`. */
+export function listNativeCosts(dir: string = KERF_NATIVE_DIR, sinceMs = 0): Array<NativeCost & { file: string }> {
+  if (!existsSync(dir)) return [];
+  const out: Array<NativeCost & { file: string }> = [];
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const file = join(dir, name);
+    try {
+      if (sinceMs > 0 && statSync(file).mtimeMs < sinceMs) continue;
+    } catch {
+      continue;
+    }
+    const n = readFile(file);
+    if (n) out.push({ ...n, file });
+  }
+  return out;
+}
+
+/**
+ * Sessions known only by Claude Code's own figure: a native figure exists and
+ * the session's transcript does not. Rule: the native figure counts only while
+ * no transcript exists; once one appears, the transcript replaces it. So a
+ * session is never counted from both.
+ */
+export function nativeOnlySessions(dir: string = KERF_NATIVE_DIR, sinceMs = 0): Array<NativeCost & { file: string }> {
+  return listNativeCosts(dir, sinceMs).filter((n) => !existsSync(n.transcriptPath));
+}
+
+/**
+ * Delete saved figures older than `maxAgeDays` (7) whose transcript exists,
+ * and native-only figures older than NATIVE_ONLY_MAX_AGE_DAYS (45). Returns
+ * how many were removed.
+ */
 export function pruneNativeCosts(dir: string = KERF_NATIVE_DIR, now: Date = new Date(), maxAgeDays = NATIVE_MAX_AGE_DAYS): number {
   if (!existsSync(dir)) return 0;
   const cutoff = now.getTime() - maxAgeDays * 86_400_000;
+  const nativeOnlyCutoff = now.getTime() - NATIVE_ONLY_MAX_AGE_DAYS * 86_400_000;
   let removed = 0;
   for (const name of readdirSync(dir)) {
     if (!name.endsWith(".json")) continue;
     const p = join(dir, name);
     try {
-      if (statSync(p).mtimeMs < cutoff) {
+      const mtime = statSync(p).mtimeMs;
+      if (mtime >= cutoff) continue;
+      const n = readFile(p);
+      const nativeOnly = n !== null && !existsSync(n.transcriptPath);
+      if (!nativeOnly || mtime < nativeOnlyCutoff) {
         rmSync(p, { force: true });
         removed++;
       }

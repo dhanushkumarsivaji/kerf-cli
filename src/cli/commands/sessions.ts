@@ -20,6 +20,8 @@ interface SessionMetaRow {
   models: string;
   tool: string;
   last_synced_at: string;
+  /** "native": no transcript, cost is Claude Code's own figure. */
+  cost_source?: string;
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -208,7 +210,7 @@ function showSessionList(db: import("better-sqlite3").Database, opts: { limit: s
     basename(r.project_path || ""),
     parseModels(r.models).map(shortModel).join(",") || "-",
     String(r.message_count),
-    formatCost(r.total_cost_usd ?? 0),
+    formatCost(r.total_cost_usd ?? 0) + (r.cost_source === "native" ? " native" : ""),
     formatDuration(r.first_message_at, r.last_message_at),
     r.session_id.slice(0, 8),
   ]);
@@ -272,7 +274,10 @@ function showSessionDetail(db: import("better-sqlite3").Database, sessionId: str
 
   console.log(chalk.bold.cyan(`\n  kerf session ${meta.session_id}\n`));
   console.log(`  Project:   ${meta.project_path}`);
-  console.log(`  Cost:      ${chalk.green(formatCost(meta.total_cost_usd ?? 0))}`);
+  console.log(
+    `  Cost:      ${chalk.green(formatCost(meta.total_cost_usd ?? 0))}` +
+      (meta.cost_source === "native" ? chalk.dim(" native: this session saved no transcript; Claude Code's own figure") : ""),
+  );
   console.log(`  Messages:  ${meta.message_count}`);
   console.log(`  First:     ${meta.first_message_at}`);
   console.log(`  Last:      ${meta.last_message_at}`);

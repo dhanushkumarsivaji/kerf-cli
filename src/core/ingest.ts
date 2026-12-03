@@ -1,4 +1,7 @@
 import type Database from "better-sqlite3";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { listNativeCosts } from "../guard/nativeCost.js";
 import { calculateMessageCost } from "./costCalculator.js";
 import { isKnownModel } from "../pricing/registry.js";
 import { getAdapters } from "../adapters/registry.js";
@@ -47,10 +50,11 @@ export class IngestService {
       INSERT INTO sessions_meta (
         session_id, project_path, first_message_at, last_message_at,
         message_count, total_input_tokens, total_output_tokens,
-        total_cache_read, total_cache_creation, total_cost_usd, models, tool, last_synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        total_cache_read, total_cache_creation, total_cost_usd, models, tool, cost_source, last_synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
       ON CONFLICT(session_id) DO UPDATE SET
         project_path = excluded.project_path,
+        cost_source = excluded.cost_source,
         first_message_at = excluded.first_message_at,
         last_message_at = excluded.last_message_at,
         message_count = excluded.message_count,
@@ -90,7 +94,8 @@ export class IngestService {
         SUM(cost_usd) as total_cost_usd,
         json_group_array(DISTINCT model) as models,
         project_path,
-        tool
+        tool,
+        CASE WHEN MAX(cost_source = 'native') = 1 THEN 'native' ELSE 'price table' END as cost_source
       FROM messages
       WHERE session_id = ?
       GROUP BY session_id
@@ -194,6 +199,7 @@ export class IngestService {
           models: string;
           project_path: string;
           tool: string;
+          cost_source: string;
         }
       | undefined;
 
@@ -211,7 +217,10 @@ export class IngestService {
         agg.total_cost_usd,
         agg.models,
         agg.tool,
+        agg.cost_source,
       );
+    } else {
+      this.db.prepare(`DELETE FROM sessions_meta WHERE session_id = ?`).run(sessionId);
     }
   }
 
@@ -307,6 +316,9 @@ export class IngestService {
       totalNew += otel.newMessages;
     }
 
+    // Sessions with no transcript, known only by Claude Code's own figure.
+    if (!toolFilter || toolFilter.includes("claude-code")) this.ingestNativeOnly();
+
     // Recompute daily summaries for the last 7 days
     this.recomputeDailySummaries();
 
@@ -315,6 +327,54 @@ export class IngestService {
       newMessages: totalNew,
       durationMs: Date.now() - start,
     };
+  }
+
+  /**
+   * Sessions known only by Claude Code's own cost figure (saved by kerf's status
+   * line in ~/.kerf/native/). Rule: the native figure counts only while no
+   * transcript exists for the session. Each such session is one row with
+   * message_id "native:<session>" and cost_source "native", updated as the
+   * figure grows. As soon as the transcript exists, that row is deleted and
+   * the transcript's messages (ingested by the adapter) replace it, so a
+   * session is never counted twice. Returns rows written and removed.
+   */
+  ingestNativeOnly(nativeDir?: string): { upserted: number; removed: number } {
+    const all = listNativeCosts(nativeDir);
+    const upsert = this.db.prepare(`
+      INSERT INTO messages (
+        message_id, session_id, project_path, model, timestamp, cost_usd, source_file, tool, cost_source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'claude-code', 'native')
+      ON CONFLICT(message_id, session_id) DO UPDATE SET
+        cost_usd = excluded.cost_usd, timestamp = excluded.timestamp, model = excluded.model,
+        project_path = excluded.project_path, source_file = excluded.source_file
+    `);
+    const remove = this.db.prepare(`DELETE FROM messages WHERE message_id = ? AND session_id = ? AND cost_source = 'native'`);
+    let upserted = 0;
+    let removed = 0;
+    const touched = new Set<string>();
+    let earliest: string | null = null;
+    const run = this.db.transaction(() => {
+      for (const n of all) {
+        const id = `native:${n.sessionId}`;
+        const day = n.at.slice(0, 10);
+        if (existsSync(n.transcriptPath)) {
+          if (remove.run(id, n.sessionId).changes > 0) {
+            removed++;
+            touched.add(n.sessionId);
+            if (!earliest || day < earliest) earliest = day;
+          }
+          continue;
+        }
+        upsert.run(id, n.sessionId, n.projectPath ?? dirname(n.transcriptPath), n.model ?? "unknown", n.at, n.usd, n.file);
+        upserted++;
+        touched.add(n.sessionId);
+        if (!earliest || day < earliest) earliest = day;
+      }
+    });
+    run();
+    for (const s of touched) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { upserted, removed };
   }
 
   /**

@@ -2,6 +2,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { CLAUDE_DIR } from "./paths.js";
 import { getContextEstimates } from "./config.js";
 import type { ContextOverhead, McpServerInfo } from "../types/config.js";
 
@@ -159,7 +160,7 @@ export function analyzeClaudeMd(filePath?: string): { totalTokens: number; secti
         join(process.cwd(), "CLAUDE.md"),
         join(process.cwd(), ".claude", "CLAUDE.md"),
         ...findGitRootClaudeMd(),
-        join(homedir(), ".claude", "CLAUDE.md"),
+        join(CLAUDE_DIR, "CLAUDE.md"),
       ];
 
   for (const p of paths) {

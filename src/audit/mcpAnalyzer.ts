@@ -1,6 +1,7 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { CLAUDE_DIR } from "../core/paths.js";
 import { analyzeMcpServers } from "../core/tokenCounter.js";
 import type { McpServerInfo } from "../types/config.js";
 
@@ -33,7 +34,7 @@ export function analyzeMcp(): McpAnalysis {
   let hasToolSearch = false;
   const settingsPaths = [
     join(process.cwd(), ".claude", "settings.json"),
-    join(homedir(), ".claude", "settings.json"),
+    join(CLAUDE_DIR, "settings.json"),
   ];
   for (const sp of settingsPaths) {
     if (!existsSync(sp)) continue;

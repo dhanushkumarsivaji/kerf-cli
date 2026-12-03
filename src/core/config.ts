@@ -48,12 +48,13 @@ export const AUTOCOMPACT_BUFFER_TOKENS = DEFAULT_CONTEXT_ESTIMATES.autocompactBu
 export const MCP_TOKENS_PER_TOOL = DEFAULT_CONTEXT_ESTIMATES.mcpTokensPerTool;
 export const BILLING_WINDOW_HOURS = 5;
 
-export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
-export const CLAUDE_SETTINGS_GLOBAL = join(homedir(), ".claude", "settings.json");
+export const CLAUDE_PROJECTS_DIR = join(CLAUDE_DIR, "projects");
+export const CLAUDE_SETTINGS_GLOBAL = join(CLAUDE_DIR, "settings.json");
 export const KERF_DB_PATH = join(homedir(), ".kerf", "kerf.db");
 export const KERF_SESSION_LOG = join(homedir(), ".kerf", "session-log.jsonl");
 export const KERF_CONFIG_PATH = join(homedir(), ".kerf", "config.json");
 export { KERF_PRICING_PATH } from "./paths.js";
+import { CLAUDE_DIR } from "./paths.js";
 
 export function getConfig(): KerfConfig {
   return { ...DEFAULT_CONFIG };

@@ -25,7 +25,8 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - CLI commands end with exitCli(code) from src/cli/exit.ts, never process.exit() (except Ctrl+C handlers), so the price refresh can finish
 
 ## Key Paths
-- JSONL logs: ~/.claude/projects/<encoded-path>/<session>.jsonl
+- JSONL logs: ~/.claude/projects/<encoded-path>/<session>.jsonl ($CLAUDE_CONFIG_DIR replaces ~/.claude; always use CLAUDE_DIR / claudeConfigDir() from src/core/paths.ts, never homedir() + ".claude")
+- A nested interactive claude (CLAUDE_CODE_CHILD_SESSION=1 inherited) writes no transcript; detect by file existence, not env (see src/guard/transcriptWatch.ts)
 - Settings: ~/.claude/settings.json (global), .claude/settings.json (project)
 - MCP config: .mcp.json (project), ~/.claude.json (user)
 - Hooks: ~/.claude/settings.json hooks[] array

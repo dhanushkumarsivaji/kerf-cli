@@ -665,6 +665,16 @@ The status line then shows the limit closest to its cap, coloured green, yellow 
 
 For the session limit kerf uses the **larger** of the two, so the limit can only trigger earlier, never later. The block message names the figure that triggered it, for example `$5.40 of $5.00 session limit (108%, native)`. Project budgets and the daily cap always use the price table: Claude Code's figure is per session, not per project or per day.
 
+**Sessions that save no transcript.** kerf reads Claude Code's transcripts, so it needs them to be saved. An interactive `claude` started from inside another Claude Code session saves none. That includes a terminal, an editor (for example `code .`) or a script opened from one: it inherits `CLAUDE_CODE_CHILD_SESSION=1`. `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1` also stops transcripts in any mode. kerf handles this as follows:
+
+- **It notices.** The status line shows `· no transcript`, and the tool-call hook tells you once per session, naming the likely cause and the fix: start Claude Code from a normal terminal, or set `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`. `kerf doctor` lists such sessions from the last 7 days and warns when the current shell has one of these variables set.
+- **It still counts them**, by Claude Code's own figure (labelled `native`) and only while no transcript exists for that session. If a transcript appears later, it replaces the native figure, so a session is never counted twice.
+  - Project budgets and the daily cap include them; the label then reads `price table + native`.
+  - `kerf sync` adds them to history, marked `native` in `kerf sessions`, `kerf summary` and `kerf report`.
+  - This needs kerf's status line, because that is where Claude Code's figure comes from.
+- **`kerf guard` fixes it for its own runs.** Started from inside a Claude Code session, `kerf guard` sets `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` for the command it runs and prints one line saying so. **Side effect:** that session then appears in `claude --resume` and `claude --continue`, like any normal session.
+- **`CLAUDE_CONFIG_DIR` is honoured.** If you moved Claude Code's folder, kerf reads transcripts, settings and CLAUDE.md from there.
+
 **Price cross-check.** When a session has cost at least $0.50 by Claude Code's own estimate, the status line compares that figure with kerf's price-table figure. Sub-agents are counted on both sides. When both use the same rates, the two match to the cent. If they differ by more than 5%, the status line adds `⚠`. The next kerf command then prints a warning naming the model and both figures, once per model per week. Both figures are estimates, not your bill. A gap means kerf's price may be stale, or Claude Code uses other rates (your organisation's `modelPricing`, or fast mode). `kerf doctor` shows the last cross-check. Change the thresholds in `~/.kerf/config.json`: `{"pricing": {"crossCheckPercent": 5, "crossCheckMinUsd": 0.5}}`. It runs the same fast script as the hooks and updates after each Claude reply. `--project` writes `.claude/settings.json` instead; `--force` replaces an existing status line. To add kerf to your own status line script, call `node <kerf>/dist/hook.js statusline` with the same stdin. Plugins cannot set a status line, so plugin users run this command too.
 
 **Exit codes of `kerf guard --max`**
@@ -1101,6 +1111,7 @@ kerf report --period week
 ├── guard-override.json              ← Present while `kerf guard allow` is active
 ├── native/<session>.json            ← Claude Code's own session cost, saved by the status line (deleted after 7 days)
 ├── cross-check.json                 ← Last native vs price-table comparison, mismatches per model
+├── no-transcript.json               ← Live sessions whose transcript never appeared
 ├── session-state.json               ← Recent tool calls per session (runaway check)
 ├── install.json                     ← Where kerf is installed (read by the Claude Code plugin)
 └── runs/                            ← One file per running `kerf guard --max` command

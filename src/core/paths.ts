@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 /**
  * Filesystem locations used by kerf. Kept free of other imports so that fast
@@ -17,11 +17,22 @@ export const KERF_UNKNOWN_PENDING = join(KERF_DIR, "unknown-models.json");
 export const KERF_NATIVE_DIR = join(KERF_DIR, "native");
 /** Last native-vs-price-table comparison and mismatches per model. */
 export const KERF_CROSS_CHECK = join(KERF_DIR, "cross-check.json");
+/** Live sessions whose transcript never appeared (see src/guard/transcriptWatch.ts). */
+export const KERF_NO_TRANSCRIPT = join(KERF_DIR, "no-transcript.json");
 export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");
 export const KERF_CONFIG_FILE = join(KERF_DIR, "config.json");
 export const KERF_SPEND_INDEX = join(KERF_DIR, "spend-index.json");
 export const KERF_HOOK_LOG = join(KERF_DIR, "session-log.jsonl");
-export const CLAUDE_DIR = join(homedir(), ".claude");
+/**
+ * Claude Code's configuration directory: $CLAUDE_CONFIG_DIR when set, else
+ * ~/.claude. "All settings, session history, and plugins are stored under
+ * this path" (https://code.claude.com/docs/en/env-vars).
+ */
+export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env.CLAUDE_CONFIG_DIR?.trim();
+  return dir ? resolve(dir) : join(homedir(), ".claude");
+}
+export const CLAUDE_DIR = claudeConfigDir();
 export const CLAUDE_PROJECTS = join(CLAUDE_DIR, "projects");
 
 /**

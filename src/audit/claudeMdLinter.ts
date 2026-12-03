@@ -1,6 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { CLAUDE_DIR } from "../core/paths.js";
 import { parseClaudeMdSections, findGitRootClaudeMd } from "../core/tokenCounter.js";
 import type { ClaudeMdAnalysis, ClaudeMdSection } from "../types/config.js";
 
@@ -22,7 +22,7 @@ export function findClaudeMdPath(): string | null {
     join(process.cwd(), "CLAUDE.md"),
     join(process.cwd(), ".claude", "CLAUDE.md"),
     ...findGitRootClaudeMd(),
-    join(homedir(), ".claude", "CLAUDE.md"),
+    join(CLAUDE_DIR, "CLAUDE.md"),
   ];
   for (const p of paths) {
     if (existsSync(p)) return p;
@@ -71,7 +71,7 @@ export function lintClaudeMd(filePath?: string): ClaudeMdAnalysis | null {
         join(process.cwd(), "CLAUDE.md"),
         join(process.cwd(), ".claude", "CLAUDE.md"),
         ...findGitRootClaudeMd(),
-        join(homedir(), ".claude", "CLAUDE.md"),
+        join(CLAUDE_DIR, "CLAUDE.md"),
       ];
 
   let resolvedPath: string | null = null;

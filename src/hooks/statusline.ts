@@ -3,6 +3,7 @@ import { SpendIndex } from "../guard/spendIndex.js";
 import { existsSync } from "node:fs";
 import { nativeCostFromStatusline, saveNativeCost, type NativeCost } from "../guard/nativeCost.js";
 import { compareCosts, readCrossCheckSettings, recordCrossCheck } from "../guard/crossCheck.js";
+import { checkTranscript } from "../guard/transcriptWatch.js";
 import type { SpendIndex as SpendIndexType } from "../guard/spendIndex.js";
 
 /**
@@ -58,7 +59,8 @@ export function renderStatusline(
   const paint = (text: string, color: keyof typeof COLORS): string =>
     opts.color === false ? text : `${COLORS[color]}${text}${COLORS.reset}`;
 
-  const warn = crossCheck(ctx, native, index, opts.deps) ? " ⚠" : "";
+  const noTranscript = transcriptMissing(ctx, native, opts.deps) ? " · no transcript" : "";
+  const warn = noTranscript + (crossCheck(ctx, native, index, opts.deps) ? " ⚠" : "");
   const w = result.worst;
   if (w) {
     const color = w.over ? "red" : w.percent >= result.warnAtPercent ? "yellow" : "green";
@@ -95,6 +97,22 @@ function crossCheck(
     if (!result) return false;
     recordCrossCheck(result, deps?.crossCheckPath);
     return !result.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** True when this session is confirmed to save no transcript (src/guard/transcriptWatch.ts). Never throws. */
+function transcriptMissing(
+  ctx: { transcriptPath?: string; sessionId?: string; projectPath: string },
+  native: NativeCost | null,
+  deps: GuardDeps | undefined,
+): boolean {
+  try {
+    return checkTranscript(
+      { sessionId: ctx.sessionId, transcriptPath: ctx.transcriptPath, projectPath: ctx.projectPath, nativeUsd: native?.usd ?? 0 },
+      { path: deps?.noTranscriptPath },
+    ).missing;
   } catch {
     return false;
   }

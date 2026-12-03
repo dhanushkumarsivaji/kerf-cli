@@ -7,6 +7,7 @@ import { SessionState, detectRunaway, toolSignature } from "../guard/runaway.js"
 import { renderStatusline } from "./statusline.js";
 import { getUnknownModels } from "../pricing/registry.js";
 import { recordPendingUnknown } from "../pricing/pending.js";
+import { checkTranscript, noTranscriptMessage } from "../guard/transcriptWatch.js";
 
 /**
  * Claude Code hook handlers. One Node entry point (`dist/hook.js <event>`, or
@@ -105,8 +106,13 @@ export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutpu
     return deny(blockReason(worst), `kerf blocked a tool call: ${describeLimit(worst)}. Raise it with \`${worst.raise}\`.`);
   }
 
+  // Once per session: tell the user when this session saves no transcript.
+  const transcriptNotice = noTranscriptNotice(input, env);
+
   const { softLanding, runaway } = result.config;
-  if (!softLanding && !runaway?.enabled) return { json: null, exitCode: 0 };
+  if (!softLanding && !runaway?.enabled) {
+    return transcriptNotice ? { json: { systemMessage: transcriptNotice }, exitCode: 0 } : { json: null, exitCode: 0 };
+  }
 
   const sid = input.session_id ?? "unknown";
   const state = new SessionState(env.sessionStatePath);
@@ -151,7 +157,10 @@ export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutpu
   }
   state.save();
 
-  if (context.length === 0) return { json: null, exitCode: 0 };
+  if (transcriptNotice) notices.push(transcriptNotice);
+  if (context.length === 0) {
+    return notices.length > 0 ? { json: { systemMessage: notices.join(" ") }, exitCode: 0 } : { json: null, exitCode: 0 };
+  }
   return {
     json: {
       hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: context.join("\n\n") },
@@ -159,6 +168,19 @@ export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutpu
     },
     exitCode: 0,
   };
+}
+
+/** The one-time "no transcript" message for this session, or null. Never throws. */
+function noTranscriptNotice(input: HookInput, env: HookEnv): string | null {
+  try {
+    const r = checkTranscript(
+      { sessionId: input.session_id, transcriptPath: input.transcript_path, projectPath: projectPathFor(input, env) },
+      { path: env.deps?.noTranscriptPath, markWarned: true },
+    );
+    return r.warnNow ? noTranscriptMessage() : null;
+  } catch {
+    return null;
+  }
 }
 
 export function handleStop(input: HookInput, env: HookEnv = {}): HookOutput {

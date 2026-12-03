@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { CLAUDE_DIR } from "../core/paths.js";
 
 /**
  * Installs kerf's Claude Code hooks into settings.json.
@@ -69,7 +70,7 @@ export interface InstallResult {
 
 export function settingsPathFor(opts: { global?: boolean; settingsPath?: string }): string {
   if (opts.settingsPath) return opts.settingsPath;
-  return opts.global ? join(homedir(), ".claude", "settings.json") : join(process.cwd(), ".claude", "settings.json");
+  return opts.global ? join(CLAUDE_DIR, "settings.json") : join(process.cwd(), ".claude", "settings.json");
 }
 
 /** Absolute path of dist/hook.js next to the running CLI bundle. */

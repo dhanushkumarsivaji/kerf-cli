@@ -13,6 +13,8 @@ import { analyzeCacheHealth } from "../../core/cacheHealthMonitor.js";
 import { detectAnomalies } from "../../core/anomalyDetector.js";
 import type { ParsedMessage } from "../../types/jsonl.js";
 import { exitCli } from "../exit.js";
+import { nativeOnlySessions } from "../../guard/nativeCost.js";
+import { samePath } from "../../core/paths.js";
 
 export function registerReportCommand(program: Command): void {
   program
@@ -104,6 +106,17 @@ export function registerReportCommand(program: Command): void {
         totalOutput += msg.usage.output_tokens;
       }
 
+      // Sessions that saved no transcript: counted by Claude Code's own figure (native),
+      // only while no transcript exists, so never on top of transcript costs.
+      const nativeOnly = nativeOnlySessions(undefined, cutoff.valueOf()).filter(
+        (n) => dayjs(n.at).isAfter(cutoff) && (!opts.project || (n.projectPath !== undefined && samePath(n.projectPath, opts.project))),
+      );
+      const nativeTotal = nativeOnly.reduce((s, n) => s + n.usd, 0);
+      totalCost += nativeTotal;
+      for (const n of nativeOnly) {
+        sessionSummaries.push({ id: n.sessionId, model: `${n.model ?? "unknown"}, native`, cost: n.usd, messages: 0 });
+      }
+
       const cacheAnalysis = analyzeCacheUsage(allMessages);
       const cacheHitRate = cacheAnalysis.cacheHitRate;
       const cacheHealth = analyzeCacheHealth(allMessages);
@@ -115,6 +128,7 @@ export function registerReportCommand(program: Command): void {
             {
               period: opts.period,
               totalCost,
+              nativeOnlySessions: nativeOnly.map((n) => ({ sessionId: n.sessionId, costUsd: n.usd, model: n.model, costSource: "native" })),
               totalInput,
               totalOutput,
               cacheHitRate,
@@ -191,6 +205,14 @@ export function registerReportCommand(program: Command): void {
           );
         }
         console.log();
+      }
+
+      if (nativeOnly.length > 0) {
+        console.log(
+          chalk.dim(
+            `  Includes ${formatCost(nativeTotal)} from ${nativeOnly.length} session(s) that saved no transcript, counted by Claude Code's own figure (native).\n`,
+          ),
+        );
       }
 
       if (opts.sessions) {

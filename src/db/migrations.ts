@@ -136,6 +136,16 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    description: "Cost source: 'price table' (from tokens) or 'native' (Claude Code's own figure, sessions with no transcript)",
+    up(db) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN cost_source TEXT NOT NULL DEFAULT 'price table';
+        ALTER TABLE sessions_meta ADD COLUMN cost_source TEXT NOT NULL DEFAULT 'price table';
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: Database.Database): void {

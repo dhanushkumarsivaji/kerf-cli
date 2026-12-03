@@ -311,6 +311,16 @@ export function registerSummaryCommand(program: Command): void {
         }
 
         console.log(chalk.dim("\n  Costs: kerf's price table (`kerf pricing list`). Claude Code's own figure appears in the status line as \"native\"."));
+        const nativeRow = db
+          .prepare(`SELECT COUNT(DISTINCT session_id) as n, COALESCE(SUM(cost_usd), 0) as c FROM messages WHERE ${where} AND cost_source = 'native'`)
+          .get(...params) as { n: number; c: number };
+        if (nativeRow.n > 0) {
+          console.log(
+            chalk.dim(
+              `  Includes ${formatCost(nativeRow.c)} from ${nativeRow.n} session(s) that saved no transcript, counted by Claude Code's own figure (native).`,
+            ),
+          );
+        }
         console.log();
       } finally {
         db.close();

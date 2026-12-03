@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added: sessions that save no transcript
+- **Cause, measured on Claude Code 2.x:** an interactive `claude` that inherits `CLAUDE_CODE_CHILD_SESSION=1` saves no transcript. That happens when it is started from inside another Claude Code session: a terminal, editor or script opened from one. Removing only that variable, or setting `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`, brings the transcript back ([env-vars](https://code.claude.com/docs/en/env-vars)).
+- **Detection:** kerf checks whether the transcript file exists, not the environment, because every process a session starts sees that variable. A session counts as having no transcript when `transcript_path` is still missing 30 s after kerf first saw it (the docs say the file may lag) and, in the status line, Claude Code's cost is above $0.
+  - The status line shows `· no transcript`.
+  - The PreToolUse hook tells the user once per session, with the likely cause and the fix.
+  - Sessions are recorded in `~/.kerf/no-transcript.json`.
+- **New `kerf doctor` "Transcripts" check:**
+  - sessions with no transcript from the last 7 days, with their native cost;
+  - warnings when this shell has `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`, or `CLAUDE_CODE_CHILD_SESSION=1` without the force variable;
+  - where transcripts are read from, including `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME`.
+- **`CLAUDE_CONFIG_DIR` is honoured** for transcripts, settings and CLAUDE.md. Before, kerf always read `~/.claude`.
+- **`kerf guard` inside a Claude Code session** sets `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` for its command and prints one line. Side effect, documented: that session appears in `claude --resume`.
+- **Native-only sessions are counted** by Claude Code's own figure, only while no transcript exists; a transcript replaces it, so no session is counted twice.
+  - Project budgets and the daily cap include them, labelled `price table + native`.
+  - `kerf sync` keeps one `native:<session>` history row per session (migration 5 adds `cost_source`) and deletes it once the transcript exists.
+  - `kerf sessions`, `kerf summary` and `kerf report` label them `native`.
+  - Native figures without a transcript are kept 45 days instead of 7.
+
 ### Added: price cross-check
 - The status line compares Claude Code's own session cost with kerf's price-table cost for the same session, counting sub-agents on both sides. It does this once the session has cost at least $0.50 (`pricing.crossCheckMinUsd`). A gap over 5% (`pricing.crossCheckPercent`) adds `⚠` to the status line, and the next normal command warns, naming the model and both figures, once per model per week. The warning says plainly that both figures are estimates, not a bill. The check is skipped while the session's transcript does not exist yet.
 - New `kerf doctor` "Price cross-check" check: the last comparison, plus mismatches from the past week.
