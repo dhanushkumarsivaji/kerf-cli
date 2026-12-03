@@ -1,0 +1,12 @@
+{
+  "name": "kerf-cli",
+  "description": "kerf: spend guardrail for AI coding agents",
+  "owner": { "name": "Dhanush Kumar Sivaji", "url": "https://github.com/dhanushkumarsivaji" },
+  "plugins": [
+    {
+      "name": "kerf",
+      "source": "./plugin",
+      "description": "Budget, session and daily spend limits enforced before every tool call, cost warnings, and the kerf MCP server. Requires `npm install -g kerf-cli`."
+    }
+  ]
+}

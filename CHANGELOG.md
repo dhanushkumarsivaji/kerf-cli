@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Added: Claude Code plugin (Task 5)
+- `plugin/` + `.claude-plugin/marketplace.json`: PreToolUse/Stop hooks, the kerf MCP server, and a `/kerf:cost` skill. Passes `claude plugin validate`. Not submitted to any public marketplace.
+- `kerf init --plugin`; every `kerf init` writes `~/.kerf/install.json` so the plugin can find kerf-cli. `kerf doctor` warns when plugin and settings.json hooks would both run.
+
 ### Added: soft landing and runaway detection (Task 4, off by default)
 - `kerf guard limits --soft-landing on`: at the warning level and at 95% of a limit, the PreToolUse hook adds `additionalContext` asking Claude to wrap up and suggest a cheaper model.
 - `kerf guard limits --runaway warn|block`: flags sustained cost spikes, repeated identical tool calls and cache-hit collapse. `warn` tells Claude once per rule per session; `block` denies the call until `kerf guard allow`.

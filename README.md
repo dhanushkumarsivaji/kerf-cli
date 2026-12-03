@@ -79,6 +79,21 @@ kerf-cli summary # same thing
 
 ---
 
+## Claude Code plugin
+
+kerf also ships as a Claude Code plugin: limit enforcement (PreToolUse), cost warnings (Stop), the kerf MCP server, and a `/kerf:cost` skill, with no edits to your settings.json.
+
+```bash
+npm install -g kerf-cli        # the plugin runs this install
+kerf init --plugin             # database + tells the plugin where kerf is
+claude plugin marketplace add dhanushkumarsivaji/kerf-cli
+claude plugin install kerf@kerf-cli
+```
+
+Or, inside Claude Code 2.1.275 or later: `/plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli`.
+
+The plugin enforces whatever limits you set with `kerf budget set` and `kerf guard limits`; with none set it does nothing. If kerf-cli is missing, it lets every tool call through and says how to fix it. Use either the plugin or `kerf init` hooks, not both (`kerf init --plugin` removes the settings.json hooks; `kerf doctor` warns about duplicates).
+
 ## Quick start (5 minutes)
 
 ```bash
@@ -982,6 +997,7 @@ kerf report --period week
 | `kerf budget remove` | Remove budget for current project |
 | `kerf budget check` | Exit 0 if under every limit, 2 if at or over one |
 | `kerf init --remove` | Remove kerf's hooks from Claude Code settings |
+| `kerf init --plugin` | Prepare for the Claude Code plugin (no settings.json hooks) |
 | `kerf guard --max <$> -- <cmd>` | Run a command and stop it at a $ limit |
 | `kerf guard limits` | Show/set per-session limit and daily cap |
 | `kerf guard allow` | Lift session/project/daily limits for 30 min |
@@ -1042,6 +1058,7 @@ kerf report --period week
 ├── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
 ├── guard-override.json              ← Present while `kerf guard allow` is active
 ├── session-state.json               ← Recent tool calls per session (runaway check)
+├── install.json                     ← Where kerf is installed (read by the Claude Code plugin)
 └── runs/                            ← One file per running `kerf guard --max` command
 ```
 

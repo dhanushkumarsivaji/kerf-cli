@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
-import { installHooks, removeHooks } from "../../hooks/installer.js";
+import { installHooks, removeHooks, writeInstallPointer } from "../../hooks/installer.js";
+
+declare const __KERF_VERSION__: string;
 
 export function registerInitCommand(program: Command): void {
   program
@@ -17,6 +19,7 @@ export function registerInitCommand(program: Command): void {
     .option("--force", "Skip confirmation prompts")
     .option("--enforce-budgets", "Install PreToolUse hook that BLOCKS Claude Code when over budget")
     .option("--remove", "Remove kerf hooks from Claude Code settings (keeps your data)")
+    .option("--plugin", "Prepare for the kerf Claude Code plugin (database + install pointer, no settings.json hooks)")
     .action(async (opts) => {
       if (opts.remove) {
         try {
@@ -65,6 +68,31 @@ export function registerInitCommand(program: Command): void {
           console.log(chalk.green("  Detected ccusage -- will import historical data"));
         } catch { /* not installed */ }
       } catch { /* ignore */ }
+
+      // Let the Claude Code plugin find this install.
+      try {
+        writeInstallPointer({ version: typeof __KERF_VERSION__ !== "undefined" ? __KERF_VERSION__ : "" });
+      } catch (err) {
+        console.log(chalk.yellow(`  Could not write ~/.kerf/install.json: ${(err as Error).message}`));
+      }
+
+      if (opts.plugin) {
+        // The plugin brings its own hooks; settings.json hooks would run twice.
+        for (const global of [false, true]) {
+          try {
+            const r = removeHooks({ global });
+            if (r.removed.length > 0) console.log(chalk.dim(`  Removed kerf hooks from ${r.settingsPath} (the plugin provides them)`));
+          } catch {
+            // unreadable settings: doctor reports it
+          }
+        }
+        console.log(chalk.green("  Ready for the kerf Claude Code plugin."));
+        console.log("  Then, in a terminal:");
+        console.log(chalk.cyan("    claude plugin marketplace add dhanushkumarsivaji/kerf-cli"));
+        console.log(chalk.cyan("    claude plugin install kerf@kerf-cli"));
+        console.log();
+        return;
+      }
 
       // Install hooks
       if (opts.hooks !== false) {

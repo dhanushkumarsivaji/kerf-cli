@@ -190,3 +190,25 @@ function removeLegacyScripts(dir: string = LEGACY_HOOKS_DIR): void {
     }
   }
 }
+
+/** Where the kerf Claude Code plugin finds the installed CLI (see plugin/scripts/kerf.mjs). */
+export const INSTALL_POINTER = join(homedir(), ".kerf", "install.json");
+
+/**
+ * Record where this kerf install lives, so the Claude Code plugin's launcher
+ * can run it. Written by every `kerf init`.
+ */
+export function writeInstallPointer(
+  opts: { hookScriptPath?: string; cliPath?: string; version?: string; path?: string } = {},
+): string {
+  const path = opts.path ?? INSTALL_POINTER;
+  const pointer = {
+    version: opts.version ?? "",
+    hookScript: opts.hookScriptPath ?? defaultHookScriptPath(),
+    cli: opts.cliPath ?? fileURLToPath(new URL("./index.js", import.meta.url)),
+    writtenAt: new Date().toISOString(),
+  };
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(pointer, null, 2) + "\n");
+  return path;
+}

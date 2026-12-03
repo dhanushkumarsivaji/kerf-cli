@@ -13,7 +13,7 @@ import {
 } from "../../core/config.js";
 import { getAdapters } from "../../adapters/registry.js";
 import { isKnownModel } from "../../pricing/registry.js";
-import { isKerfHookCommand } from "../../hooks/installer.js";
+import { INSTALL_POINTER, isKerfHookCommand } from "../../hooks/installer.js";
 
 type Status = "ok" | "fail" | "warn";
 
@@ -174,14 +174,17 @@ function runChecks(): Check[] {
   {
     const files = [CLAUDE_SETTINGS_GLOBAL, join(process.cwd(), ".claude", "settings.json")].filter((f) => existsSync(f));
     const commands: string[] = [];
+    let pluginEnabled = false;
     for (const f of files) {
       try {
         const parsed = JSON.parse(readFileSync(f, "utf-8")) as {
           hooks?: Record<string, Array<{ hooks?: Array<{ command?: string }> }>>;
+          enabledPlugins?: Record<string, boolean>;
         };
         for (const groups of Object.values(parsed.hooks ?? {})) {
           for (const g of groups ?? []) for (const h of g.hooks ?? []) if (isKerfHookCommand(h.command)) commands.push(h.command!);
         }
+        for (const [id, on] of Object.entries(parsed.enabledPlugins ?? {})) if (on && id.startsWith("kerf@")) pluginEnabled = true;
       } catch (err) {
         checks.push({
           name: "kerf hooks registered in Claude settings",
@@ -195,7 +198,26 @@ function runChecks(): Check[] {
     const missing = commands
       .map((c) => /node "([^"]+)"/.exec(c)?.[1])
       .filter((path): path is string => Boolean(path) && !existsSync(path!));
-    if (commands.length === 0) {
+    if (pluginEnabled) {
+      const pointerOk = existsSync(INSTALL_POINTER);
+      checks.push(
+        commands.length > 0
+          ? {
+              name: "kerf hooks registered in Claude settings",
+              status: "warn",
+              message: "the kerf plugin is enabled and settings.json also has kerf hooks, so every hook runs twice",
+              fix: "kerf init --plugin (removes the settings.json hooks)",
+            }
+          : pointerOk
+            ? { name: "kerf hooks registered in Claude settings", status: "ok", message: "provided by the kerf plugin" }
+            : {
+                name: "kerf hooks registered in Claude settings",
+                status: "fail",
+                message: "the kerf plugin is enabled but cannot find kerf-cli (no ~/.kerf/install.json), so no limits are enforced",
+                fix: "npm install -g kerf-cli && kerf init --plugin",
+              },
+      );
+    } else if (commands.length === 0) {
       checks.push({ name: "kerf hooks registered in Claude settings", status: "warn", message: "no kerf hooks found", fix: "kerf init" });
     } else if (legacy.length > 0) {
       checks.push({

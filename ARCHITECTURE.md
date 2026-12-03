@@ -243,6 +243,23 @@ A limit is reached when spent ≥ limit. `kerf guard allow` writes `guard-overri
 
 `kerf guard --max` (`runner.ts`): checks the other limits first (exit 3 if one is reached), records the run baseline, adds `--max-budget-usd` to `claude -p` (https://code.claude.com/docs/en/cli-reference), spawns the command with `KERF_GUARD_RUN` set so kerf's PreToolUse hook in the child enforces the run limit gracefully, polls spend every second, and at the limit stops the process (SIGTERM then SIGKILL after 5 s; `taskkill /T /F` on Windows). On Windows, `.cmd`/`.bat` shims run through `cmd.exe /d /s /c` with MSVCRT quoting and caret escaping.
 
+## Claude Code plugin
+
+`.claude-plugin/marketplace.json` (repo root) lists one plugin, `kerf`, with source `./plugin`. Layout follows https://code.claude.com/docs/en/plugins-reference:
+
+```
+plugin/
+├── .claude-plugin/plugin.json   # name, version (kept equal to package.json by tests)
+├── hooks/hooks.json             # PreToolUse + Stop: exec form, node ${CLAUDE_PLUGIN_ROOT}/scripts/kerf.mjs hook <event>
+├── .mcp.json                    # kerf MCP server: node … kerf.mjs mcp
+├── skills/cost/SKILL.md         # /kerf:cost, uses the read-only kerf MCP tools
+└── scripts/kerf.mjs             # launcher
+```
+
+The plugin does not bundle kerf. Plugin installs run npm with install scripts disabled (https://code.claude.com/docs/en/plugins/loading), so `better-sqlite3`'s native binary would never be built. Instead `kerf init` writes `~/.kerf/install.json` (paths of `dist/index.js` and `dist/hook.js`), and the launcher imports those in-process. Without it, hooks fail open (Stop shows how to install). Exec form with `node` is used because Windows cannot exec npm's `.cmd` shims. Plugins cannot provide a status line, so `kerf statusline` is set up separately.
+
+Not submitted to any public marketplace. Validate with `claude plugin validate ./plugin` and `claude plugin validate .`.
+
 ## Soft landing and runaway detection
 
 Both run in the PreToolUse handler, only when enabled in `config.json` `guard` (`softLanding`, `runaway: {enabled, action}`). Context for the model is returned as `hookSpecificOutput.additionalContext` with no `permissionDecision` (the call proceeds); the docs list PreToolUse among the events that support it (https://code.claude.com/docs/en/hooks). The user sees a `systemMessage`.
