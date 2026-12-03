@@ -44,7 +44,7 @@ describe("PreToolUse hook (docs: code.claude.com/docs/en/hooks)", () => {
     expect(hso.hookEventName).toBe("PreToolUse");
     expect(hso.permissionDecision).toBe("deny");
     expect(hso.permissionDecisionReason).toMatch(/\$6\.00 of \$5\.00 daily project budget \(120%, price table\)/);
-    expect(hso.permissionDecisionReason).toMatch(/kerf budget set/);
+    expect(hso.permissionDecisionReason).toMatch(/kerf guard limits --project <usd>/);
     expect(out.json!.systemMessage).toMatch(/kerf blocked a tool call/);
   });
 

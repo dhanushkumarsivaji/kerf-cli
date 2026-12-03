@@ -21,7 +21,7 @@ Bulk sources that don't fit the one-file-one-session model — external addition
                        │
    ┌──────────┬────────┼─────────┬──────────┬────────────┐
    ▼          ▼        ▼         ▼          ▼            ▼
- summary   report    ci      query (SQL)  MCP server   doctor
+ status    report    ci      query (SQL)  MCP server   doctor
 
  Live path (no database writes):
  Claude Code ── PreToolUse / Stop hooks, status line ──► dist/hook.js
@@ -58,6 +58,7 @@ kerf-cli/
 │   ├── db/                     # schema and migrations
 │   └── types/
 ├── plugin/                     # Claude Code plugin (hooks, MCP server, /kerf:cost skill)
+├── docs/                       # user docs: commands, limits, pricing, ci, plugin-and-mcp, import, privacy, …
 ├── tests/                      # vitest; fixtures in tests/fixtures/
 ├── scripts/                    # bench.mjs, refresh-bundle.ts
 ├── package.json, tsconfig.json, tsup.config.ts, vitest.config.ts
@@ -96,11 +97,13 @@ Claude Code streams responses, producing intermediate JSONL entries with partial
 
 `src/cli/program.ts` registers every command and overrides commander's `visibleCommands`, so the main help lists only `MAIN_COMMANDS`. Aliases (`budget`, `summary`, `sessions`) delegate to the new code (`guard.ts` exports `checkLimits`, `setProjectBudget`, `printProjectBudgets`, `projectBudgetStatus`; `status.ts` exports `runStatus`, `periodTotals`, `periodFilter`) and print a notice from `notices.ts` on stderr.
 
+**`status` and `report` agree.** Both read new session logs first (`IngestService.ingestAll`) and take their totals from `periodTotals()` in `status.ts`, built on the same `messageFilter()` (period, project, tool), so their totals match for the same period and project, native rows included. `report.ts` (`buildReport`) groups the same rows by `project_path`, `git_branch` (empty as "(no branch)"), `model` or `date(timestamp)`, and labels each group `price table`, `native` or `price table + native` from the `cost_source` column. The cache hit rate is `cache_read / (input + cache_read + cache_creation)` tokens.
+
 **kerf 3 hook compatibility.** kerf 3's PreToolUse hook script ran `kerf budget check 2>&1; exit $?` and its Stop hook ran `kerf budget show --json 2>/dev/null`. So `budget check` keeps exit 0/2, prints nothing when no limit is set, shows its notice at most once per local day (`~/.kerf/notices.json`), and `budget` is excluded from the automatic price refresh; `budget show --json` prints the unchanged `BudgetStatus` JSON. Tests in `tests/cliCommands.test.ts` run the built CLI as a process with a throwaway home folder to check this.
 
 ### Removed in 4.0
 
-`kerf watch`, `dashboard`, `estimate`, `efficiency`, `cache`, `forecast`, `audit` and `roi`, the MCP tool `kerf_efficiency`, the Ink UI, the web dashboard, the token counter, the streaming file watcher (and `chokidar`), the CLAUDE.md audit and the context-window estimates are gone. Each removed command is a stub in `src/cli/removed.ts` that names its replacement and exits 1. The forecast logic (`core/forecaster.ts`) stays: it backs `kerf_forecast`, the `/kerf:cost` skill and the projection in the spend summary.
+`kerf watch`, `dashboard`, `estimate`, `efficiency`, `cache`, `forecast`, `audit` and `roi`, the MCP tool `kerf_efficiency`, the Ink UI, the web dashboard, the token counter, the streaming file watcher (and `chokidar`), the CLAUDE.md audit, the context-window estimates, and the old transcript-reading report with its cache-health and hourly analysis are gone. Each removed command is a stub in `src/cli/removed.ts` that names its replacement and exits 1. The forecast logic (`core/forecaster.ts`) stays: it backs `kerf_forecast`, the `/kerf:cost` skill and the projection in the spend summary.
 
 ## Hooks and the budget fast path
 

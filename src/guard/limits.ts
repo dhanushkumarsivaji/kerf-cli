@@ -292,7 +292,7 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
         `${budget.period} project budget`,
         budget.amount,
         spent,
-        `kerf budget set <usd> --period ${budget.period}`,
+        `kerf guard limits --project <usd> --period ${budget.period}`,
         extra > 0 ? MIXED_SOURCE : TABLE_SOURCE,
       ),
     );

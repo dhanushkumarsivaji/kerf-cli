@@ -128,7 +128,7 @@ function importExternal(opts: { external: string | boolean; dryRun?: boolean }):
     const tools = [...new Set(sessions.map((s) => s.tool))].join(", ");
     console.log(chalk.green(`  Imported ${files} sessions, ${newMessages} new messages.`));
     console.log(chalk.dim(`  Tools: ${tools}`));
-    console.log(chalk.dim("  Run 'kerf summary --by-tool' to see the breakdown.\n"));
+    console.log(chalk.dim("  Run 'kerf report --by project' or 'kerf status' to see it.\n"));
   } finally {
     db.close();
   }

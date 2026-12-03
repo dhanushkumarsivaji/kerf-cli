@@ -271,3 +271,46 @@ describe("status: where am I now", () => {
     expect(json.recentSessions).toHaveLength(2);
   });
 });
+
+describe("report: where the money went", () => {
+  it("syncs before reading: new transcripts show up without kerf sync", () => {
+    const h = makeHome();
+    spend3(h);
+    expect(h.kerf(["report", "--period", "today"]).stdout).toMatch(/Total: +\$3\.00/);
+    spend3(h, "s2"); // written after the last read
+    expect(h.kerf(["report", "--period", "today"]).stdout).toMatch(/Total: +\$6\.00/);
+  });
+
+  it("status and report agree for the same period and project, including native rows", () => {
+    const h = makeHome();
+    spend3(h);
+    mkdirSync(join(h.home, ".kerf", "native"), { recursive: true });
+    writeFileSync(
+      join(h.home, ".kerf", "native", "nat-1.json"),
+      JSON.stringify({ sessionId: "nat-1", usd: 1.25, transcriptPath: join(h.transcriptDir, "nat-1.jsonl"), projectPath: h.project, model: "claude-haiku-5-5", at: new Date().toISOString() }),
+    );
+    for (const period of ["today", "week"]) {
+      const status = JSON.parse(h.kerf(["status", "--period", period, "--json"]).stdout) as { totals: { cost_usd: number } };
+      for (const by of ["project", "model", "branch", "day"]) {
+        const report = JSON.parse(h.kerf(["report", "--period", period, "--by", by, "--json"]).stdout) as { totals: { cost_usd: number } };
+        expect(report.totals.cost_usd, `${period} by ${by}`).toBeCloseTo(status.totals.cost_usd, 9);
+      }
+      expect(status.totals.cost_usd).toBeCloseTo(4.25, 9);
+    }
+    const text = h.kerf(["report", "--period", "today", "--by", "model"]).stdout;
+    expect(text).toMatch(/haiku-5-5 +\$1\.25 .*native/);
+    expect(text).toMatch(/Includes \$1\.25 from 1 session\(s\) that saved no transcript/);
+  });
+
+  it("CSV has one row per group; bad --by and --period are rejected", () => {
+    const h = makeHome();
+    spend3(h);
+    const csv = h.kerf(["report", "--by", "project", "--csv"]).stdout.trim().split("\n");
+    expect(csv[0]).toBe("project,cost_usd,share,sessions,messages,native_cost_usd,source");
+    expect(csv).toHaveLength(2);
+    const bad = h.kerf(["report", "--by", "color"]);
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toMatch(/Invalid --by: color\. Use project\|branch\|model\|day/);
+    expect(h.kerf(["report", "--period", "decade"]).status).toBe(1);
+  });
+});

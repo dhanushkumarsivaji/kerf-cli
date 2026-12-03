@@ -23,7 +23,7 @@ Short notes for the owner to decide on. Nothing here is implemented.
 ## 2. Cost per sub-agent
 
 **Goal:** show which sub-agent (Task tool) spent what in a long run.
-**How:** Claude Code writes sub-agent transcripts under `<project>/<session>/subagents/agent-*.jsonl` (kerf already counts them for session limits). Record per-file totals in the spend index (already there: `FileSpend.total`) and map each file to its agent type. The type name comes from the parent transcript's `Task` tool call (`subagent_type`) or the SubagentStart hook input (`agent_type`, per the hooks docs). Show it in `kerf sessions <id>` and the status line ("sub-agents $1.20").
+**How:** Claude Code writes sub-agent transcripts under `<project>/<session>/subagents/agent-*.jsonl` (kerf already counts them for session limits). Record per-file totals in the spend index (already there: `FileSpend.total`) and map each file to its agent type. The type name comes from the parent transcript's `Task` tool call (`subagent_type`) or the SubagentStart hook input (`agent_type`, per the hooks docs). Show it in `kerf status <id>` and the status line ("sub-agents $1.20").
 **Open question:** whether the sub-agent file name is stable enough to join with the parent's tool_use id. Verify on real transcripts first.
 **Effort:** about 1 day.
 

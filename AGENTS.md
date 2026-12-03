@@ -9,7 +9,8 @@ Short map for coding agents working in this repo. Conventions: see CLAUDE.md.
 ## Where things are
 | Path | What |
 |------|------|
-| `src/cli/` | Commander commands (`commands/*.ts`), `program.ts` (command tree), `removed.ts` (4.0 stubs) |
+| `src/cli/` | Commander commands (`commands/*.ts`), `program.ts` (command tree: six main commands, hidden aliases and advanced commands), `removed.ts` (4.0 stubs), `notices.ts`, `format.ts` |
+| `docs/` | User docs; the README stays short and links here |
 | `src/core/` | Parsing, ingest into SQLite, cost math, analytics |
 | `src/pricing/` | `prices.json` (bundled prices), lookup, `kerf pricing update` |
 | `src/guard/` | Spend index, limits, `kerf guard` runner, runaway rules |
@@ -24,4 +25,6 @@ Short map for coding agents working in this repo. Conventions: see CLAUDE.md.
 - Hook output format: follow https://code.claude.com/docs/en/hooks. Never return `decision: "block"` from Stop.
 - Prices come from official provider pages only; never from memory. Unknown models must not borrow another model's price.
 - Exact dependency versions, ESM, named exports, Day.js. Ask before adding a runtime dependency.
+- The main help shows exactly six commands (`init`, `guard`, `status`, `report`, `ci`, `doctor`); a test enforces it. New features go inside those, or under advanced.
+- `kerf budget check` and `kerf budget show --json` are called by kerf 3 hooks on users' machines: keep their exit codes, silence and JSON.
 - Do not push, publish, tag, or open PRs/issues without the maintainer's approval.

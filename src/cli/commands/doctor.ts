@@ -368,7 +368,7 @@ function runChecks(): Check[] {
           name: "Budgets configured",
           status: "warn",
           message: "no budgets set",
-          fix: "kerf budget set <amount> --period weekly",
+          fix: "kerf guard limits --project <usd> --period weekly",
         });
       } else {
         checks.push({
