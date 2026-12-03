@@ -38,13 +38,13 @@ Advanced commands (`query`, `mcp`, `pricing`, `import`, `sync`, `statusline`, `h
 
 ## Claude Code plugin
 
-Prefer a plugin to settings.json hooks? After `npm install -g kerf-cli` and `kerf init --plugin`, inside Claude Code 2.1.275 or later:
+Prefer a plugin to settings.json hooks? After `npm install -g kerf-cli` and `kerf init --plugin`, run this inside Claude Code 2.1.275 or later ([docs](https://code.claude.com/docs/en/discover-plugins)). It asks you to confirm the marketplace, then lets you choose the scope:
 
 ```
 /plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli
 ```
 
-It adds the limit-enforcing hooks, the kerf MCP server and a `/kerf:cost` skill. See [plugin and MCP](docs/plugin-and-mcp.md).
+It adds the limit-enforcing hooks, the kerf MCP server and a `/kerf:cost` skill. Older versions and shell commands: [plugin and MCP](docs/plugin-and-mcp.md).
 
 ## Supported tools
 

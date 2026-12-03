@@ -214,6 +214,48 @@ const HOOK_JS = join(__dirname, "..", "dist", "hook.js");
  * test files compete for the CPU, so only a loose sanity limit applies there.
  */
 const LIMIT_MS = process.env.KERF_BENCH_STRICT ? (process.env.CI ? 150 : 100) : 400;
+
+/** Measured rounds (after two warm-up rounds). */
+const BENCH_ROUNDS = 15;
+
+function median(values: number[]): number {
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
+/**
+ * Robust start-up overhead. Each round times bare Node and each kerf entry
+ * back to back, alternating the order between rounds, and the overhead is the
+ * median of the per-round differences. Load that hits a whole round slows both
+ * sides of that round's difference, and a load spike in a few rounds cannot
+ * move the median, so the result neither goes negative nor fails on a busy
+ * machine the way a single min-of-runs comparison did.
+ */
+function interleavedOverhead<K extends string>(
+  run: (args: string[]) => { ms: number },
+  cases: { bare: string[] } & Record<K, string[]>,
+  rounds = BENCH_ROUNDS,
+): { bare: number; overhead: Record<K, number> } & Record<K, number> {
+  const names = Object.keys(cases).filter((k) => k !== "bare") as K[];
+  const order: Array<"bare" | K> = ["bare", ...names];
+  const times: Record<string, number[]> = Object.fromEntries(order.map((k) => [k, []]));
+  for (let i = 0; i < rounds + 2; i++) {
+    const roundOrder = i % 2 === 0 ? order : [...order].reverse();
+    const round: Record<string, number> = {};
+    for (const k of roundOrder) round[k] = run(cases[k as keyof typeof cases] as string[]).ms;
+    if (i < 2) continue; // warm-up
+    for (const k of order) times[k].push(round[k]);
+  }
+  const overhead = {} as Record<K, number>;
+  const out = { bare: median(times.bare) } as { bare: number; overhead: Record<K, number> } & Record<K, number>;
+  for (const k of names) {
+    (out as Record<string, number>)[k] = median(times[k]);
+    overhead[k] = median(times[k].map((t, i) => t - times.bare[i]!));
+  }
+  out.overhead = overhead;
+  return out;
+}
 describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
   it("answers a PreToolUse budget check quickly", () => {
     const sb = makeSandbox();
@@ -238,25 +280,58 @@ describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
       const r = spawnSync(process.execPath, args, { input, env, encoding: "utf-8" });
       return { ms: performance.now() - t, stdout: r.stdout, status: r.status };
     };
-    const fastest = (args: string[]): number => {
-      // Minimum of several runs: least affected by other test files running in parallel.
-      return Math.min(...Array.from({ length: 7 }, () => run(args).ms));
-    };
     const cold = run([HOOK_JS, "pre-tool-use"]); // builds the spend index
-    const hook = fastest([HOOK_JS, "pre-tool-use"]);
-    const bare = fastest(["-e", ""]);
-    const overhead = hook - bare;
-    console.log(
-      `[bench] hook pre-tool-use: cold ${cold.ms.toFixed(0)} ms, warm ${hook.toFixed(0)} ms, ` +
-        `bare node ${bare.toFixed(0)} ms, kerf overhead ${overhead.toFixed(0)} ms`,
-    );
     expect(cold.status).toBe(0);
     expect(cold.stdout).toBe("");
 
-    const line = fastest([HOOK_JS, "statusline"]) - bare;
-    console.log(`[bench] statusline: kerf overhead ${line.toFixed(0)} ms`);
-    expect(line).toBeLessThan(LIMIT_MS);
-    // Target: < 100 ms on top of Node startup on a warm machine; CI runners are noisier.
-    expect(overhead).toBeLessThan(LIMIT_MS);
-  }, 60_000);
+    const result = interleavedOverhead(run, {
+      bare: ["-e", ""],
+      hook: [HOOK_JS, "pre-tool-use"],
+      statusline: [HOOK_JS, "statusline"],
+    });
+    console.log(
+      `[bench] ${BENCH_ROUNDS} interleaved rounds (medians): bare node ${result.bare.toFixed(0)} ms; ` +
+        `hook ${result.hook.toFixed(0)} ms, kerf overhead ${result.overhead.hook.toFixed(0)} ms; ` +
+        `status line ${result.statusline.toFixed(0)} ms, kerf overhead ${result.overhead.statusline.toFixed(0)} ms ` +
+        `(cold first hook call ${cold.ms.toFixed(0)} ms)`,
+    );
+    // Target: < 100 ms on top of Node start-up; CI runners are noisier.
+    expect(result.overhead.hook).toBeLessThan(LIMIT_MS);
+    expect(result.overhead.statusline).toBeLessThan(LIMIT_MS);
+  }, 180_000);
+});
+
+describe("benchmark method (interleaved medians)", () => {
+  /** A simulated machine: bare Node ~200 ms, kerf adds `extra` ms, with heavy load spikes and drift. */
+  function noisyMachine(extra: Record<string, number>, seed = 1) {
+    let s = seed;
+    const rand = (): number => ((s = (s * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    let call = 0;
+    return (args: string[]): { ms: number } => {
+      call++;
+      const drift = call * 2; // the machine slowly gets busier
+      const spike = rand() < 0.15 ? 400 + rand() * 600 : 0; // 15% of calls hit a load spike
+      const key = args[1] ?? "bare";
+      return { ms: 200 + drift + spike + rand() * 20 + (extra[key] ?? 0) };
+    };
+  }
+
+  it("recovers the true overhead despite spikes and drift, never negative", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const r = interleavedOverhead(noisyMachine({ "pre-tool-use": 30, statusline: 25 }, seed), {
+        bare: ["-e", ""],
+        hook: ["hook.js", "pre-tool-use"],
+        statusline: ["hook.js", "statusline"],
+      });
+      expect(r.overhead.hook, `seed ${seed}`).toBeGreaterThan(10);
+      expect(r.overhead.hook, `seed ${seed}`).toBeLessThan(60);
+      expect(r.overhead.statusline, `seed ${seed}`).toBeGreaterThan(5);
+      expect(r.overhead.statusline, `seed ${seed}`).toBeLessThan(55);
+    }
+  });
+
+  it("median of an even and an odd list", () => {
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+  });
 });

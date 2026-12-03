@@ -4,16 +4,24 @@
 
 kerf also ships as a Claude Code plugin: limit enforcement (PreToolUse), cost warnings (Stop), the kerf MCP server, and a `/kerf:cost` skill, with no edits to your settings.json.
 
+First install kerf itself. The plugin cannot do this for you: plugin installs do not build native modules, and kerf's database needs one.
+
 ```bash
-npm install -g kerf-cli        # the plugin runs this install
-kerf init --plugin             # database + tells the plugin where kerf is
-claude plugin marketplace add dhanushkumarsivaji/kerf-cli
-claude plugin install kerf@kerf-cli
+npm install -g kerf-cli
+kerf init --plugin             # database, and tells the plugin where kerf is
 ```
 
-Or, inside Claude Code 2.1.275 or later: `/plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli`.
+Then install the plugin, in whichever way suits your Claude Code version:
 
-The plugin enforces whatever limits you set with `kerf guard limits --project` and `kerf guard limits`; with none set it does nothing. If kerf-cli is missing, it lets every tool call through and says how to fix it. Use either the plugin or `kerf init` hooks, not both (`kerf init --plugin` removes the settings.json hooks; `kerf doctor` warns about duplicates).
+| Where | Command | Needs |
+|---|---|---|
+| Inside Claude Code, one step | `/plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli` | Claude Code 2.1.275 or later |
+| Your shell, one step | `claude plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli` | Claude Code 2.1.292 or later |
+| Your shell, any version | `claude plugin marketplace add dhanushkumarsivaji/kerf-cli` then `claude plugin install kerf@kerf-cli` | |
+
+Inside a session, Claude Code first asks you to confirm the marketplace, then opens the plugin's details so you can pick the installation scope. In the shell the scope defaults to `user`; add `--scope project` to install for one project. `kerf-cli` after the `@` is the marketplace's name from `.claude-plugin/marketplace.json`, not the repository. Sources: [discover plugins](https://code.claude.com/docs/en/discover-plugins), [plugin CLI reference](https://code.claude.com/docs/en/plugins/cli-reference), [plugin marketplaces](https://code.claude.com/docs/en/plugin-marketplaces).
+
+The plugin enforces whatever limits you set with `kerf guard limits` (session, daily and project); with none set it does nothing. If kerf-cli is missing, it lets every tool call through and says how to fix it. Use either the plugin or `kerf init` hooks, not both (`kerf init --plugin` removes the settings.json hooks; `kerf doctor` warns about duplicates).
 
 ## Ask your AI assistant about your spend
 
