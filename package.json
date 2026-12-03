@@ -2,7 +2,7 @@
   "name": "kerf-cli",
   "version": "3.3.1",
   "type": "module",
-  "description": "Cost intelligence for your AI coding agents (Claude Code, Codex CLI, and more). Know before you spend.",
+  "description": "Spend guardrail for AI coding agents: accurate costs, hard limits and live warnings for Claude Code, Codex CLI and more.",
   "bin": {
     "kerf": "./dist/index.js",
     "kerf-cli": "./dist/index.js"

@@ -13,7 +13,7 @@ import { estimateContextOverhead } from "../../core/tokenCounter.js";
 import { analyzeCacheHealth } from "../../core/cacheHealthMonitor.js";
 import { detectAnomalies } from "../../core/anomalyDetector.js";
 import { AlertDispatcher } from "../../core/alerts.js";
-import { loadAlertConfig, CONTEXT_WINDOW_SIZE } from "../../core/config.js";
+import { loadAlertConfig, getContextEstimates } from "../../core/config.js";
 import type { ParsedSession } from "../../types/jsonl.js";
 import type { ContextOverhead } from "../../types/config.js";
 
@@ -116,7 +116,7 @@ export function Dashboard({ sessionFilePath, interval, alerts = false }: Dashboa
         model={model}
       />
 
-      <ContextBar used={usedTokens} total={CONTEXT_WINDOW_SIZE} overhead={overhead} />
+      <ContextBar used={usedTokens} total={getContextEstimates().windowTokens} overhead={overhead} />
 
       {/* Cache Health */}
       <Box paddingX={1} marginTop={1}>

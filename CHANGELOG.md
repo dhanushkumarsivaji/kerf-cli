@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Security and honesty clean-up (Task 7)
+- **`kerf query` and the MCP server open the database read-only** and run only statements SQLite marks as returning rows (`stmt.reader`). The old keyword blocklist let `VACUUM INTO '…'` through and rejected a SELECT containing "update" in a string. The MCP server now syncs with a short-lived write connection, then serves read-only.
+- `kerf estimate`, `kerf roi`, `kerf audit --fix` and cross-tool tips are marked experimental. `audit --fix` shows the change and asks before writing (`--yes` to skip).
+- Context-window numbers are labelled as estimates and configurable in `config.json` (`context`).
+- README comparison with ccusage rewritten from ccusage's current docs; package description aligned with the README.
+- CLAUDE.md corrected: money uses JS numbers, not string precision; no structured logger.
+- New AGENTS.md, CONTRIBUTING.md, SECURITY.md.
+- GitHub Action: `kerf-cli` pinned (input `kerf-version`, default 3.3.1) instead of `@latest`; inputs passed through `env:` instead of inline `${{ }}`.
+
 ### Added: live budget in the status line (Task 6)
 - `kerf statusline` prints e.g. `kerf $3.20 / $5.00 session (64%)` for Claude Code's status line, on the same fast path as the hooks. `kerf statusline --install` sets it up.
 - `npm run test:bench` runs the hook and status line latency benchmark alone (strict < 100 ms over Node start-up); CI runs it on all three OSes.

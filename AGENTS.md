@@ -1,0 +1,27 @@
+# AGENTS.md
+
+Short map for coding agents working in this repo. Conventions: see CLAUDE.md.
+
+## Commands
+- `npm ci` · `npm run lint` (tsc) · `npm test` (vitest) · `npm run build` (tsup) · `npm run test:bench` (hook latency)
+- All four must pass before a change is done. Every change adds or updates tests in `tests/`.
+
+## Where things are
+| Path | What |
+|------|------|
+| `src/cli/` | Commander commands (`commands/*.ts`) and Ink UI (`ui/`) |
+| `src/core/` | Parsing, ingest into SQLite, cost math, analytics |
+| `src/pricing/` | `prices.json` (bundled prices), lookup, `kerf pricing update` |
+| `src/guard/` | Spend index, limits, `kerf guard` runner, runaway rules |
+| `src/hooks/` | Claude Code hook handlers, `entry.ts` → `dist/hook.js`, installer, status line |
+| `src/adapters/` | Per-tool session readers (Claude Code, Codex, OTel, external) |
+| `src/mcp/` | MCP server (read-only) |
+| `plugin/`, `.claude-plugin/` | Claude Code plugin and marketplace file |
+| `tests/` | vitest; fixtures in `tests/fixtures/`, helpers in `tests/helpers/` |
+
+## Rules
+- `dist/hook.js` runs before every tool call: keep `src/hooks/entry.ts` free of commander, Ink and React. Hooks must fail open.
+- Hook output format: follow https://code.claude.com/docs/en/hooks. Never return `decision: "block"` from Stop.
+- Prices come from official provider pages only; never from memory. Unknown models must not borrow another model's price.
+- Exact dependency versions, ESM, named exports, Day.js. Ask before adding a runtime dependency.
+- Do not push, publish, tag, or open PRs/issues without the maintainer's approval.

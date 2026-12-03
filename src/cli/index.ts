@@ -31,7 +31,7 @@ const program = new Command();
 program
   .name("kerf-cli")
   .version(__KERF_VERSION__)
-  .description("Cost intelligence for your AI coding agents. Know before you spend.");
+  .description("Spend guardrail for AI coding agents: accurate costs, hard limits and live warnings.");
 
 // Register all subcommands
 registerWatchCommand(program);

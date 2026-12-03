@@ -1,5 +1,5 @@
 import { estimateContextOverhead, analyzeMcpServers } from "../core/tokenCounter.js";
-import { CONTEXT_WINDOW_SIZE } from "../core/config.js";
+import { getContextEstimates } from "../core/config.js";
 import type { ContextOverhead, McpServerInfo } from "../types/config.js";
 
 export type ContextGrade = "A" | "B" | "C" | "D";
@@ -24,6 +24,7 @@ export function analyzeGhostTokens(claudeMdPath?: string): GhostTokenReport {
   const mcpServers = analyzeMcpServers();
   const grade = calculateGrade(overhead.percentUsable);
 
+  const CONTEXT_WINDOW_SIZE = getContextEstimates().windowTokens;
   const breakdown = [
     { label: "System prompt", tokens: overhead.systemPrompt, percent: (overhead.systemPrompt / CONTEXT_WINDOW_SIZE) * 100 },
     { label: "Built-in tools", tokens: overhead.builtInTools, percent: (overhead.builtInTools / CONTEXT_WINDOW_SIZE) * 100 },

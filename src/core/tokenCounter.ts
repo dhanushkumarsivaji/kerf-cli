@@ -2,13 +2,7 @@ import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import {
-  CONTEXT_WINDOW_SIZE,
-  SYSTEM_PROMPT_TOKENS,
-  BUILT_IN_TOOLS_TOKENS,
-  AUTOCOMPACT_BUFFER_TOKENS,
-  MCP_TOKENS_PER_TOOL,
-} from "./config.js";
+import { getContextEstimates } from "./config.js";
 import type { ContextOverhead, McpServerInfo } from "../types/config.js";
 
 const SUPPORTED_EXTENSIONS = new Set([".md", ".ts", ".js", ".json", ".yaml", ".yml", ".py", ".txt"]);
@@ -201,7 +195,7 @@ export function analyzeMcpServers(): McpServerInfo[] {
         // Estimate tools: if tools array is present, use its length; otherwise default to 5
         const tools = Array.isArray(cfg.tools) ? cfg.tools : [];
         const toolCount = tools.length || 5;
-        const estimatedTokens = toolCount * MCP_TOKENS_PER_TOOL;
+        const estimatedTokens = toolCount * getContextEstimates().mcpTokensPerTool;
         servers.push({
           name,
           toolCount,
@@ -225,22 +219,23 @@ export function estimateContextOverhead(claudeMdPath?: string): ContextOverhead 
   const mcpServers = analyzeMcpServers();
   const mcpToolTokens = mcpServers.reduce((sum, s) => sum + s.estimatedTokens, 0);
 
+  const est = getContextEstimates();
   const totalOverhead =
-    SYSTEM_PROMPT_TOKENS +
-    BUILT_IN_TOOLS_TOKENS +
+    est.systemPromptTokens +
+    est.builtInToolsTokens +
     mcpToolTokens +
     claudeMd.totalTokens +
-    AUTOCOMPACT_BUFFER_TOKENS;
+    est.autocompactBufferTokens;
 
-  const effectiveWindow = CONTEXT_WINDOW_SIZE - totalOverhead;
-  const percentUsable = (effectiveWindow / CONTEXT_WINDOW_SIZE) * 100;
+  const effectiveWindow = est.windowTokens - totalOverhead;
+  const percentUsable = (effectiveWindow / est.windowTokens) * 100;
 
   return {
-    systemPrompt: SYSTEM_PROMPT_TOKENS,
-    builtInTools: BUILT_IN_TOOLS_TOKENS,
+    systemPrompt: est.systemPromptTokens,
+    builtInTools: est.builtInToolsTokens,
     claudeMd: claudeMd.totalTokens,
     mcpTools: mcpToolTokens,
-    autocompactBuffer: AUTOCOMPACT_BUFFER_TOKENS,
+    autocompactBuffer: est.autocompactBufferTokens,
     totalOverhead,
     effectiveWindow,
     percentUsable,

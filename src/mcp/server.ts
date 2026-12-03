@@ -9,6 +9,7 @@ import { initDatabase } from "../db/schema.js";
 import { runMigrations } from "../db/migrations.js";
 import { IngestService } from "../core/ingest.js";
 import { MCP_TOOLS, runTool } from "./tools.js";
+import { openReadOnlyDatabase } from "../core/sqlGuard.js";
 
 declare const __KERF_VERSION__: string;
 
@@ -52,15 +53,18 @@ export function createMcpServer(db: Database.Database): Server {
 
 /** Start the kerf MCP server over stdio. Syncs once up front so data is fresh. */
 export async function startMcpServer(): Promise<void> {
-  const db = initDatabase();
-  runMigrations(db);
-
-  // Best-effort initial sync so the assistant sees current data.
+  // Sync once up front with a short-lived write connection, so the assistant sees
+  // current data; then serve every tool from a READ-ONLY connection.
+  const rw = initDatabase();
   try {
-    await new IngestService(db).ingestAll();
+    runMigrations(rw);
+    await new IngestService(rw).ingestAll();
   } catch {
-    // non-fatal — serve whatever is already in the DB
+    // non-fatal: serve whatever is already in the DB
+  } finally {
+    rw.close();
   }
+  const db = openReadOnlyDatabase();
 
   const server = createMcpServer(db);
   const transport = new StdioServerTransport();

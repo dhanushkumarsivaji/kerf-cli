@@ -270,6 +270,10 @@ Both run in the PreToolUse handler, only when enabled in `config.json` `guard` (
 
 `src/guard/runaway.ts` holds the rules as pure functions over `TurnStat[]` (cost, input, cache read, cache write per assistant turn, kept by `SpendIndex` as `lastTurns`) and tool-call signatures (SHA-1 of tool name + input, kept per session in `session-state.json`). It reuses the ideas of `core/anomalyDetector.ts` (cost spike, cache drop) but requires the pattern to persist for several turns, which keeps one-off spikes out. Each notice is sent once per session (`SessionState.firstTime`). In `block` mode a finding denies the call; `kerf guard allow` lifts it.
 
+## Read-only SQL
+
+`kerf query` and `kerf_query` (MCP) use `src/core/sqlGuard.ts`: `openReadOnlyDatabase()` opens `kerf.db` with `readonly: true`, and `prepareReadOnly()` refuses any statement whose `stmt.reader` is false. There is no keyword matching. `tests/sqlGuard.test.ts` covers `VACUUM INTO`, `ATTACH`, `DELETE … RETURNING` and a SELECT containing "update" in a string.
+
 ## Model Pricing
 
 Rates are data, not code. The bundled snapshot is `src/pricing/prices.json` (USD per million tokens, with the source URL and `asOf` date). `src/pricing/registry.ts` loads it and overlays `~/.kerf/pricing.json` when present (written by `kerf pricing update`, or by hand).

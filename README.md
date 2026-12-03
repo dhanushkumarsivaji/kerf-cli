@@ -1,6 +1,6 @@
 # kerf-cli
 
-**Know exactly what you're spending on AI coding — before it surprises you.**
+**Spend guardrail for AI coding agents: accurate costs, hard limits and live warnings for Claude Code, Codex CLI and more.**
 
 [![npm version](https://img.shields.io/npm/v/kerf-cli)](https://www.npmjs.com/package/kerf-cli)
 [![CI](https://github.com/dhanushkumarsivaji/kerf-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/dhanushkumarsivaji/kerf-cli/actions/workflows/ci.yml)
@@ -378,7 +378,7 @@ kerf efficiency --period all
 kerf efficiency --project ~/code/app   # filter to one project
 kerf efficiency --tool codex           # filter to one tool
 kerf efficiency --expensive-sessions   # list the 10 most expensive sessions
-kerf efficiency --cross-tool           # cross-model + cross-tool optimization tips
+kerf efficiency --cross-tool           # cross-model + cross-tool optimization tips (experimental)
 kerf efficiency --json
 ```
 
@@ -672,7 +672,7 @@ Run spend counts every Claude Code session in the same project folder while the 
 
 ---
 
-#### `kerf estimate` — know the cost before you start
+#### `kerf estimate` — know the cost before you start *(experimental)*
 
 Before starting a big Claude Code task, ask kerf to estimate what it will cost. Uses complexity signals (keywords, file sizes) to predict the number of turns and cost range.
 
@@ -988,7 +988,7 @@ kerf report --period week
 | `kerf sessions <id>` | Full detail for one session |
 | `kerf report` | Detailed report with anomaly detection |
 | `kerf efficiency` | Find wasted spend on expensive models |
-| `kerf efficiency --cross-tool` | Cross-tool optimization tips |
+| `kerf efficiency --cross-tool` | Cross-tool optimization tips *(experimental)* |
 | `kerf forecast` | Project spend to end of week/month |
 | `kerf cache` | Cache hit rate and savings analysis |
 | `kerf query "<sql>"` | Run custom SQL against the analytics database |
@@ -1014,16 +1014,16 @@ kerf report --period week
 | `kerf guard limits --soft-landing on` | Ask Claude to wrap up near a limit |
 | `kerf guard limits --runaway warn\|block` | Detect runaway sessions |
 | `kerf hook <event>` | Run a hook handler by hand (reads hook JSON on stdin) |
-| `kerf estimate "<task>"` | Estimate cost before starting |
+| `kerf estimate "<task>"` | Estimate cost before starting *(experimental)* |
 | `kerf estimate --compare "<task>"` | Compare Sonnet vs Opus vs Haiku |
 | `kerf audit` | Find invisible token waste |
-| `kerf audit --fix` | Auto-fix CLAUDE.md attention ordering |
+| `kerf audit --fix` | Reorder CLAUDE.md, asks first *(experimental)* |
 | `kerf import` | Import historical Claude Code data into budget tables |
 | `kerf import --external [path]` | Import Cursor/Copilot/other tool data |
 | `kerf mcp` | Start MCP server (ask AI assistants about your spend) |
 | `kerf ci report` | Report branch AI cost as Markdown or JSON |
 | `kerf ci gate --max <$>` | Fail CI/build when branch cost is too high |
-| `kerf roi` | Spend vs commits/merges (exploratory) |
+| `kerf roi` | Spend vs commits/merges *(experimental)* |
 | `kerf pricing list` | Show the price used for each model |
 | `kerf pricing update` | Refresh prices from the LiteLLM public price list |
 | `kerf pricing unknown` | List models in your data that have no price |
@@ -1038,6 +1038,17 @@ kerf report --period week
 - `--no-sync` — skip auto-sync before querying (faster)
 
 ---
+
+## Estimates and experimental features
+
+- **Experimental:** `kerf estimate`, `kerf roi`, `kerf audit --fix` and the cross-tool tips in `kerf efficiency`. They use heuristics; treat their numbers as rough. `audit --fix` shows the change and asks before writing (use `--yes` in scripts).
+- **Context-window numbers** in `kerf audit` and the live dashboard are estimates: a 200,000-token window, 14,328 system-prompt tokens, 15,000 built-in-tool tokens, a 33,000-token autocompact buffer and 600 tokens per MCP tool. Many current Claude models have a 1M window. Override them in `~/.kerf/config.json`:
+
+```json
+{ "context": { "windowTokens": 1000000, "autocompactBufferTokens": 33000 } }
+```
+
+- **Costs** are computed from token counts and the price list (`kerf pricing list`), like Claude Code's own estimate; your invoice is the source of truth.
 
 ## Privacy and data
 
@@ -1073,25 +1084,24 @@ kerf report --period week
 
 ---
 
-## Why kerf instead of ccusage?
+## kerf and ccusage
 
-[ccusage](https://github.com/ryoppippi/ccusage) is a great quick cost checker. kerf is what you reach for when you need more:
+[ccusage](https://github.com/ccusage/ccusage) is an excellent, fast usage report. It covers about 20 AI coding tools (Claude Code, Codex, Gemini CLI, OpenCode, Copilot CLI and more), per-project reports for Claude Code, 5-hour blocks, a status line and JSON output. kerf's focus is different: stopping spend, not only reporting it.
 
 | | ccusage | kerf |
 |--|---------|------|
-| Quick cost check | ✅ | ✅ |
-| Budget enforcement | ❌ | ✅ hooks that warn or block |
-| Cost-per-project attribution | ❌ | ✅ |
-| Model efficiency analysis | ❌ | ✅ $ savings estimate |
-| Cache hit rate visibility | ❌ | ✅ |
-| Web dashboard | ❌ | ✅ |
-| SQL query interface | ❌ | ✅ |
-| Multiple AI tools (Codex, etc.) | ❌ | ✅ |
-| Real-time anomaly alerts | ❌ | ✅ |
-| MCP server (ask in your editor) | ❌ | ✅ |
-| CI/CD cost gates | ❌ | ✅ |
+| Daily / monthly / session reports, JSON | ✅ | ✅ |
+| Tools covered | ~20 (Claude Code, Codex, Gemini CLI, …) | Claude Code, Codex CLI, plus OTel / manual import |
+| Per-project costs | ✅ Claude Code (`--instances`, `--project`) | ✅ all tools |
+| Status line | ✅ (beta) | ✅ spend vs. your limit |
+| Price list | LiteLLM / models.dev, offline mode | bundled official prices, `kerf pricing update` (LiteLLM), unknown models flagged |
+| **Hard limits that block tool calls** (project, session, daily, per run) | ❌ | ✅ |
+| **Stop a headless run at $X** (`kerf guard`) | ❌ | ✅ |
+| Soft landing / runaway detection | ❌ | ✅ (opt-in) |
+| Claude Code plugin + MCP server | ❌ (Codex status line MCP only) | ✅ |
+| SQL queries, web dashboard, CI cost gate | ❌ | ✅ |
 
-They complement each other. Use ccusage for a 5-second check, kerf when you actually want to do something about your spend.
+Compared on 2026-12-02 against ccusage's own docs (ccusage.com, guide pages). They complement each other: ccusage for broad reporting, kerf when a limit must hold.
 
 ---
 

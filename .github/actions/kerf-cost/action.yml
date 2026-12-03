@@ -21,22 +21,40 @@ inputs:
     description: "Append the Markdown report to the GitHub job summary."
     required: false
     default: "true"
+  kerf-version:
+    description: "kerf-cli version to run. Pinned so a new release can never change your CI unannounced."
+    required: false
+    default: "3.3.1"
 
 runs:
   using: "composite"
   steps:
     - name: Report AI coding cost
       shell: bash
+      # Inputs are passed through env, never interpolated into the script, so a
+      # crafted branch name or amount cannot inject shell commands.
+      env:
+        KERF_MAX_USD: ${{ inputs.max-usd }}
+        KERF_BRANCH: ${{ inputs.branch }}
+        KERF_SUMMARY: ${{ inputs.comment-summary }}
+        KERF_VERSION: ${{ inputs.kerf-version }}
       run: |
-        BRANCH_ARG=""
-        if [ -n "${{ inputs.branch }}" ]; then BRANCH_ARG="--branch ${{ inputs.branch }}"; fi
+        set -euo pipefail
+        if ! [[ "$KERF_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::kerf-version must be an exact version like 3.3.1 (got '$KERF_VERSION')"
+          exit 1
+        fi
+        kerf() { npx -y "kerf-cli@${KERF_VERSION}" "$@"; }
 
-        if [ "${{ inputs.comment-summary }}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          npx -y kerf-cli@latest ci report --format markdown $BRANCH_ARG >> "$GITHUB_STEP_SUMMARY"
+        branch_args=()
+        if [ -n "$KERF_BRANCH" ]; then branch_args=(--branch "$KERF_BRANCH"); fi
+
+        if [ "$KERF_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          kerf ci report --format markdown "${branch_args[@]}" >> "$GITHUB_STEP_SUMMARY"
         else
-          npx -y kerf-cli@latest ci report --format markdown $BRANCH_ARG
+          kerf ci report --format markdown "${branch_args[@]}"
         fi
 
-        if [ -n "${{ inputs.max-usd }}" ]; then
-          npx -y kerf-cli@latest ci gate --max "${{ inputs.max-usd }}" $BRANCH_ARG
+        if [ -n "$KERF_MAX_USD" ]; then
+          kerf ci gate --max "$KERF_MAX_USD" "${branch_args[@]}"
         fi

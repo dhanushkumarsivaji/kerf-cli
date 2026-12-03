@@ -46,7 +46,7 @@ function gitCounts(cwd: string, since: string | null): { commits: number; merges
 export function registerRoiCommand(program: Command): void {
   program
     .command("roi")
-    .description("Exploratory: AI spend vs delivery (commits / merges) for this repo")
+    .description("(experimental) AI spend vs delivery (commits / merges) for this repo; correlation, not causation")
     .option("--period <period>", "week | month | all", "month")
     .option("--project <path>", "Project path (default: current directory)")
     .option("--json", "Machine-readable JSON output")

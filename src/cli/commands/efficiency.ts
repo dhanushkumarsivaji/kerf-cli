@@ -21,7 +21,7 @@ export function registerEfficiencyCommand(program: Command): void {
     .option("--project <path>", "Filter to a specific project path")
     .option("--tool <tool>", "Filter to a specific tool (claude-code, codex, …)")
     .option("--expensive-sessions", "List the most expensive sessions")
-    .option("--cross-tool", "Show cross-tool / cross-model optimization recommendations")
+    .option("--cross-tool", "(experimental) Show cross-tool / cross-model optimization ideas")
     .option("--json", "Machine-readable JSON output")
     .action(async (opts) => {
       const db = initDatabase();
@@ -115,7 +115,7 @@ export function registerEfficiencyCommand(program: Command): void {
         console.log();
 
         if (crossToolRecs.length > 0) {
-          console.log(chalk.bold("  Cross-tool optimization:"));
+          console.log(chalk.bold("  Cross-tool optimization ") + chalk.yellow("(experimental estimates)") + chalk.bold(":"));
           for (const rec of crossToolRecs.slice(0, 5)) {
             console.log(
               `    ${chalk.green(fmt(rec.estimatedMonthlySavings) + "/mo")}  ${chalk.white(rec.description)}`,

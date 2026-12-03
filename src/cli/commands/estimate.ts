@@ -9,7 +9,7 @@ import { EstimateCard } from "../ui/EstimateCard.js";
 export function registerEstimateCommand(program: Command): void {
   program
     .command("estimate <task>")
-    .description("Pre-flight cost estimation")
+    .description("(experimental) Pre-flight cost estimate from keyword and file-size heuristics; treat as a rough range")
     .option("-m, --model <model>", "Model to estimate for", "sonnet")
     .option("-f, --files <glob>", "Specific files that will be touched")
     .option("--precise", "Use Anthropic API for accurate token counts")

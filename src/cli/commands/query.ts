@@ -3,7 +3,7 @@ import chalk from "chalk";
 import { readFileSync } from "node:fs";
 import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
-import { checkReadOnlySql } from "../../core/sqlGuard.js";
+import { openReadOnlyDatabase, prepareReadOnly } from "../../core/sqlGuard.js";
 
 const SCHEMA_TEXT = `
 messages (
@@ -201,19 +201,20 @@ export function registerQueryCommand(program: Command): void {
         process.exit(1);
       }
 
-      const guard = checkReadOnlySql(sql);
-      if (!guard.ok) {
-        console.error(
-          chalk.red(`kerf query is read-only. Rejected statement: ${guard.rejected}`),
-        );
-        process.exit(1);
-      }
-
-      const db = initDatabase();
-      runMigrations(db);
+      // Bring the schema up to date with a short write connection, then query read-only.
+      const rw = initDatabase();
+      runMigrations(rw);
+      rw.close();
+      const db = openReadOnlyDatabase();
 
       try {
-        const stmt = db.prepare(sql);
+        let stmt;
+        try {
+          stmt = prepareReadOnly(db, sql);
+        } catch (err) {
+          console.error(chalk.red((err as Error).message));
+          process.exit(1);
+        }
         let rows: Record<string, unknown>[];
         try {
           rows = stmt.all() as Record<string, unknown>[];

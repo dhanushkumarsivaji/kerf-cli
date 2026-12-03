@@ -3,17 +3,35 @@ import chalk from "chalk";
 import { copyFileSync, writeFileSync } from "node:fs";
 import { runFullAudit } from "../../audit/recommendations.js";
 import { findClaudeMdPath, reorderClaudeMd } from "../../audit/claudeMdLinter.js";
-import { CONTEXT_WINDOW_SIZE } from "../../core/config.js";
+import { getContextEstimates } from "../../core/config.js";
+
+/** Ask before rewriting a file. Non-interactive runs need --yes. */
+async function confirmWrite(path: string, yes: boolean): Promise<boolean> {
+  if (yes) return true;
+  if (!process.stdin.isTTY) {
+    console.log(chalk.yellow(`  Not writing ${path}: no terminal to confirm. Re-run with --fix --yes to apply.`));
+    return false;
+  }
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(`  Write these changes to ${path}? A backup is kept. [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
 
 export function registerAuditCommand(program: Command): void {
   program
     .command("audit")
     .description("Ghost token & CLAUDE.md audit")
-    .option("--fix", "Auto-apply safe fixes")
+    .option("--fix", "(experimental) Reorder CLAUDE.md so critical rules come first; asks before writing")
+    .option("-y, --yes", "With --fix: write without asking")
     .option("--claude-md-only", "Only audit CLAUDE.md")
     .option("--mcp-only", "Only audit MCP servers")
     .option("--json", "Output as JSON")
-    .action((opts) => {
+    .action(async (opts) => {
       const result = runFullAudit();
 
       if (opts.json) {
@@ -33,7 +51,12 @@ export function registerAuditCommand(program: Command): void {
 
       // Ghost token breakdown — show unless --claude-md-only
       if (!opts.claudeMdOnly) {
-        console.log(chalk.bold("  Ghost Token Breakdown:"));
+        const CONTEXT_WINDOW_SIZE = getContextEstimates().windowTokens;
+        console.log(
+          chalk.bold("  Ghost Token Breakdown ") +
+            chalk.dim(`(estimates, ${CONTEXT_WINDOW_SIZE.toLocaleString()}-token window; change in ~/.kerf/config.json "context")`) +
+            chalk.bold(":"),
+        );
         const oh = result.contextOverhead;
         const fmt = (label: string, tokens: number) => {
           const pct = ((tokens / CONTEXT_WINDOW_SIZE) * 100).toFixed(1);
@@ -133,11 +156,18 @@ export function registerAuditCommand(program: Command): void {
           const claudeMdPath = findClaudeMdPath();
           if (claudeMdPath) {
             const { reordered, changes } = reorderClaudeMd(claudeMdPath);
-            const backupPath = claudeMdPath + ".kerf-backup";
-            copyFileSync(claudeMdPath, backupPath);
-            writeFileSync(claudeMdPath, reordered);
-            fixes.push(...changes);
-            console.log(chalk.green("  Backup saved to " + backupPath));
+            console.log(chalk.yellow("  Experimental: --fix rewrites your CLAUDE.md. Proposed changes:"));
+            changes.forEach((c) => console.log("    - " + c));
+            if (await confirmWrite(claudeMdPath, Boolean(opts.yes))) {
+              const backupPath = claudeMdPath + ".kerf-backup";
+              copyFileSync(claudeMdPath, backupPath);
+              writeFileSync(claudeMdPath, reordered);
+              fixes.push(...changes);
+              console.log(chalk.green("  Backup saved to " + backupPath));
+            } else {
+              console.log(chalk.dim("  Nothing written."));
+              return;
+            }
           }
         }
 

@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { checkReadOnlySql } from "../core/sqlGuard.js";
+import { prepareReadOnly } from "../core/sqlGuard.js";
 import { analyzeModelDistribution } from "../core/efficiencyAnalyzer.js";
 import { analyzeCrossTool } from "../core/crossToolAnalyzer.js";
 import { forecastSpend } from "../core/forecaster.js";
@@ -156,13 +156,7 @@ function query(db: Database.Database, args: { sql?: string }): unknown {
   if (typeof sql !== "string" || sql.trim() === "") {
     throw new Error("kerf_query requires a non-empty 'sql' string.");
   }
-  const guard = checkReadOnlySql(sql);
-  if (!guard.ok) {
-    throw new Error(
-      `kerf_query is read-only. Rejected statement: ${guard.rejected}`,
-    );
-  }
-  const stmt = db.prepare(sql);
+  const stmt = prepareReadOnly(db, sql, "kerf_query");
   const allRows = stmt.all() as Record<string, unknown>[];
   const truncated = allRows.length > MAX_QUERY_ROWS;
   const rows = truncated ? allRows.slice(0, MAX_QUERY_ROWS) : allRows;
