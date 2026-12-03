@@ -52,8 +52,18 @@ export function registerGuardCommand(program: Command): void {
     .option("--daily <usd>", "Max USD per day across all projects")
     .option("--warn <percent>", "Warn at this percent of a limit (default 80)")
     .option("--clear <which>", "Remove a limit: session, daily or all")
+    .option("--soft-landing <on|off>", "At the warning level, ask Claude to wrap up (off by default)")
+    .option("--runaway <off|warn|block>", "Detect runaway sessions: cost spikes, repeated tool calls, cache collapse (off by default)")
     .option("--json", "Machine-readable JSON output")
-    .action((opts: { session?: string; daily?: string; warn?: string; clear?: string; json?: boolean }) => {
+    .action((opts: {
+      session?: string;
+      daily?: string;
+      warn?: string;
+      clear?: string;
+      softLanding?: string;
+      runaway?: string;
+      json?: boolean;
+    }) => {
       const file = loadConfigFile();
       const g: GuardConfig = { ...(file.guard ?? {}) };
       try {
@@ -64,6 +74,14 @@ export function registerGuardCommand(program: Command): void {
           if (!Number.isFinite(w) || w <= 0 || w > 100) throw new Error("--warn must be a percent between 1 and 100");
           g.warnAtPercent = w;
         }
+        if (opts.softLanding) {
+          if (opts.softLanding !== "on" && opts.softLanding !== "off") throw new Error("--soft-landing must be on or off");
+          g.softLanding = opts.softLanding === "on";
+        }
+        if (opts.runaway) {
+          if (!["off", "warn", "block"].includes(opts.runaway)) throw new Error("--runaway must be off, warn or block");
+          g.runaway = opts.runaway === "off" ? { enabled: false } : { enabled: true, action: opts.runaway as "warn" | "block" };
+        }
       } catch (err) {
         console.error(chalk.red(`kerf guard limits: ${(err as Error).message}`));
         process.exitCode = 1;
@@ -71,7 +89,7 @@ export function registerGuardCommand(program: Command): void {
       }
       if (opts.clear === "session" || opts.clear === "all") delete g.sessionMaxUsd;
       if (opts.clear === "daily" || opts.clear === "all") delete g.globalDailyMaxUsd;
-      const changed = Boolean(opts.session || opts.daily || opts.warn || opts.clear);
+      const changed = Boolean(opts.session || opts.daily || opts.warn || opts.clear || opts.softLanding || opts.runaway);
       if (changed) saveConfigFile({ ...file, guard: g });
 
       if (opts.json) {
@@ -82,6 +100,8 @@ export function registerGuardCommand(program: Command): void {
       console.log(`  Per session:   ${g.sessionMaxUsd !== undefined ? formatUsd(g.sessionMaxUsd) : chalk.dim("not set")}`);
       console.log(`  Daily cap:     ${g.globalDailyMaxUsd !== undefined ? formatUsd(g.globalDailyMaxUsd) + " (all projects)" : chalk.dim("not set")}`);
       console.log(`  Warn at:       ${g.warnAtPercent ?? 80}%`);
+      console.log(`  Soft landing:  ${g.softLanding ? "on" : "off"}`);
+      console.log(`  Runaway check: ${g.runaway?.enabled ? (g.runaway.action ?? "warn") : "off"}`);
       console.log(chalk.dim("\n  Project budgets: kerf budget set <usd>. Per run: kerf guard --max <usd> -- <command>."));
       console.log(chalk.dim("  Session and daily limits block tool calls only with the PreToolUse hook: kerf init --enforce-budgets\n"));
     });

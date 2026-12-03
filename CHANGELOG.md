@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
 - `kerf doctor` check: "All models priced".
 
+### Added: soft landing and runaway detection (Task 4, off by default)
+- `kerf guard limits --soft-landing on`: at the warning level and at 95% of a limit, the PreToolUse hook adds `additionalContext` asking Claude to wrap up and suggest a cheaper model.
+- `kerf guard limits --runaway warn|block`: flags sustained cost spikes, repeated identical tool calls and cache-hit collapse. `warn` tells Claude once per rule per session; `block` denies the call until `kerf guard allow`.
+
 ### Added: spend limits per run, per session and per day (Task 3)
 - `kerf guard --max <usd> -- <command>` runs a (headless) agent and stops it at the limit. It passes `--max-budget-usd` to `claude -p`. Exit codes: the command's own code under the limit, `3` at the limit, `125` if it cannot start.
 - `kerf guard limits --session <usd> --daily <usd> --warn <pct>`: per-session limit (sub-agents included) and a daily cap across all projects, enforced by the PreToolUse hook.

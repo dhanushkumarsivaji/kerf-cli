@@ -106,7 +106,8 @@ kerf-cli/
 │   │   ├── limits.ts           # Budget + limit evaluation (read-only DB)
 │   │   ├── run.ts              # Per-run baseline/spend (KERF_GUARD_RUN)
 │   │   ├── runner.ts           # kerf guard: spawn, poll, stop, exit codes
-│   │   └── override.ts         # kerf guard allow
+│   │   ├── override.ts         # kerf guard allow
+│   │   └── runaway.ts          # Runaway rules + per-session hook state
 │   ├── db/
 │   │   ├── schema.ts           # SQLite schema & init
 │   │   └── migrations.ts       # Database migrations
@@ -241,6 +242,12 @@ Claude Code names a project's transcript directory by replacing every non-alphan
 A limit is reached when spent ≥ limit. `kerf guard allow` writes `guard-override.json`; it lifts every scope except `run`.
 
 `kerf guard --max` (`runner.ts`): checks the other limits first (exit 3 if one is reached), records the run baseline, adds `--max-budget-usd` to `claude -p` (https://code.claude.com/docs/en/cli-reference), spawns the command with `KERF_GUARD_RUN` set so kerf's PreToolUse hook in the child enforces the run limit gracefully, polls spend every second, and at the limit stops the process (SIGTERM then SIGKILL after 5 s; `taskkill /T /F` on Windows). On Windows, `.cmd`/`.bat` shims run through `cmd.exe /d /s /c` with MSVCRT quoting and caret escaping.
+
+## Soft landing and runaway detection
+
+Both run in the PreToolUse handler, only when enabled in `config.json` `guard` (`softLanding`, `runaway: {enabled, action}`). Context for the model is returned as `hookSpecificOutput.additionalContext` with no `permissionDecision` (the call proceeds); the docs list PreToolUse among the events that support it (https://code.claude.com/docs/en/hooks). The user sees a `systemMessage`.
+
+`src/guard/runaway.ts` holds the rules as pure functions over `TurnStat[]` (cost, input, cache read, cache write per assistant turn, kept by `SpendIndex` as `lastTurns`) and tool-call signatures (SHA-1 of tool name + input, kept per session in `session-state.json`). It reuses the ideas of `core/anomalyDetector.ts` (cost spike, cache drop) but requires the pattern to persist for several turns, which keeps one-off spikes out. Each notice is sent once per session (`SessionState.firstTime`). In `block` mode a finding denies the call; `kerf guard allow` lifts it.
 
 ## Model Pricing
 

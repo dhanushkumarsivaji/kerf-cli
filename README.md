@@ -625,6 +625,16 @@ kerf guard allow --clear
 
 A run limit set with `kerf guard --max` is never lifted by `allow`; re-run with a higher `--max`.
 
+**Soft landing and runaway detection** (both off until you turn them on; they need `kerf init --enforce-budgets`):
+
+```bash
+kerf guard limits --soft-landing on    # at 80% (and 95%) of a limit, ask Claude to wrap up
+kerf guard limits --runaway warn       # or: block, off
+```
+
+- **Soft landing**: once per session at the warning level (`--warn`, default 80%) and again at 95%, kerf adds a note to Claude's context: finish the current step, avoid big new explorations, summarise progress, and suggest a cheaper model if more work is needed.
+- **Runaway detection** looks for *sustained* patterns only: the last 3 turns each costing over 5x the session's usual turn; the same tool call with the same input 5 times in a row (or 10 of the last 20); or cache hits falling from over 60% to under 10% for 3 large turns. One expensive turn, one cache miss after a break, or re-running tests between edits does not count. `warn` tells Claude (and you) once per rule per session; `block` denies the looping tool call until you run `kerf guard allow`.
+
 **Exit codes of `kerf guard --max`**
 
 | Code | Meaning |
@@ -976,6 +986,8 @@ kerf report --period week
 | `kerf guard limits` | Show/set per-session limit and daily cap |
 | `kerf guard allow` | Lift session/project/daily limits for 30 min |
 | `kerf guard status` | Every limit that applies here, and usage |
+| `kerf guard limits --soft-landing on` | Ask Claude to wrap up near a limit |
+| `kerf guard limits --runaway warn\|block` | Detect runaway sessions |
 | `kerf hook <event>` | Run a hook handler by hand (reads hook JSON on stdin) |
 | `kerf estimate "<task>"` | Estimate cost before starting |
 | `kerf estimate --compare "<task>"` | Compare Sonnet vs Opus vs Haiku |
@@ -1029,6 +1041,7 @@ kerf report --period week
 ├── spend-index.json                 ← Cache: bytes already read per transcript, cost per day
 ├── budget-cache.json                ← Cache: budgets, so the hook can skip opening SQLite
 ├── guard-override.json              ← Present while `kerf guard allow` is active
+├── session-state.json               ← Recent tool calls per session (runaway check)
 └── runs/                            ← One file per running `kerf guard --max` command
 ```
 

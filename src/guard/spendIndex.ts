@@ -46,9 +46,19 @@ export interface FileSpend {
   recent: Record<string, number>;
   /** Last seen model, for messages and status display. */
   lastModel?: string;
-  /** Cost of the most recent assistant turns (newest last), for runaway checks. */
-  lastCosts?: number[];
+  /** The most recent assistant turns (newest last), for runaway checks. */
+  lastTurns?: TurnStat[];
 }
+
+/** Compact per-turn stats: cost (USD) and input/cache-read/cache-write tokens. */
+export interface TurnStat {
+  c: number;
+  i: number;
+  r: number;
+  w: number;
+}
+
+const LAST_TURNS = 50;
 
 interface SpendState {
   version: number;
@@ -180,14 +190,20 @@ export class SpendIndex {
     const counted = entry.recent[id];
     // Streaming writes the same message several times; count only growth.
     const delta = counted === undefined ? cost : Math.max(0, cost - counted);
+    const turn: TurnStat = {
+      c: cost,
+      i: msg.usage.input_tokens,
+      r: msg.usage.cache_read_input_tokens,
+      w: msg.usage.cache_creation_input_tokens,
+    };
     if (counted === undefined) {
       entry.recent[id] = cost;
       const ids = Object.keys(entry.recent);
       if (ids.length > RECENT_IDS) delete entry.recent[ids[0]];
-      entry.lastCosts = [...(entry.lastCosts ?? []), cost].slice(-50);
+      entry.lastTurns = [...(entry.lastTurns ?? []), turn].slice(-LAST_TURNS);
     } else if (cost > counted) {
       entry.recent[id] = cost;
-      if (entry.lastCosts && entry.lastCosts.length > 0) entry.lastCosts[entry.lastCosts.length - 1] = cost;
+      if (entry.lastTurns && entry.lastTurns.length > 0) entry.lastTurns[entry.lastTurns.length - 1] = turn;
     }
     if (model !== "<synthetic>" && model !== "unknown") entry.lastModel = model;
     if (delta <= 0) return;
