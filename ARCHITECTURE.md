@@ -2,43 +2,33 @@
 
 ## Overview
 
-kerf-cli is a TypeScript CLI tool that provides cost intelligence for AI coding agents. It ingests session logs from multiple tools (Claude Code, Codex CLI, plus external/OpenTelemetry sources) through a pluggable **adapter layer**, normalizes them into one shape, stores them in a local tool-tagged SQLite database, and presents the data through CLI commands, a web dashboard, SQL queries, and live hooks.
+kerf-cli is a TypeScript CLI that keeps AI coding agents within a budget and explains the bill. It reads session logs from several tools (Claude Code, Codex CLI, plus external and OpenTelemetry sources) through a pluggable **adapter layer**, prices them, stores them in a local SQLite database, enforces limits through Claude Code hooks and `kerf guard`, and reports through a few CLI commands, read-only SQL and an MCP server.
 
 ### Adapter layer
 
-Each supported tool has an adapter (`src/adapters/`) implementing a single contract (`IngestAdapter`): detect whether the tool is installed, discover its session files, parse one session into the normalized `ParsedSession` shape, and resolve its project path. The `IngestService` is tool-agnostic — it drives every available adapter, stamps each row with the adapter's `tool` id, and the rest of kerf (summary, efficiency, cache, query, dashboard) works across all tools automatically. Adding a tool means adding an adapter and registering it; nothing downstream changes.
+Each supported tool has an adapter (`src/adapters/`) implementing a single contract (`IngestAdapter`): detect whether the tool is installed, discover its session files, parse one session into the normalized `ParsedSession` shape, and resolve its project path. The `IngestService` is tool-agnostic: it drives every available adapter and stamps each row with the adapter's `tool` id, so every report works across all tools. Adding a tool means adding an adapter and registering it.
 
 Bulk sources that don't fit the one-file-one-session model — external additions (`~/.kerf/external-additions.json` for Cursor/Copilot/etc.) and OpenTelemetry logs (`~/.kerf/otel-sources.json`) — are parsed into the same `ParsedSession` shape and ingested through the shared `writeSession` path.
 
 ## System Diagram
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│                      kerf-cli                           │
-│  ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌──────┐ ┌─────┐ │
-│  │watch │ │esti- │ │budget│ │audit │ │report│ │init │ │
-│  │      │ │mate  │ │      │ │      │ │      │ │     │ │
-│  └──┬───┘ └──┬───┘ └──┬───┘ └──┬───┘ └──┬───┘ └──┬──┘ │
-├─────┼────────┼────────┼────────┼────────┼────────┼────┤
-│     ▼        ▼        ▼        ▼        ▼        ▼    │
-│  ┌─────────────────────────────────────────────────┐   │
-│  │              Core Engine Layer                   │   │
-│  │  ┌────────┐ ┌──────────┐ ┌───────────────────┐ │   │
-│  │  │ JSONL  │ │   Cost   │ │    Token          │ │   │
-│  │  │ Parser │ │Calculator│ │   Counter         │ │   │
-│  │  └────────┘ └──────────┘ └───────────────────┘ │   │
-│  │  ┌────────┐ ┌──────────┐ ┌───────────────────┐ │   │
-│  │  │Estimat-│ │  Budget  │ │   Cache           │ │   │
-│  │  │  or    │ │ Manager  │ │  Analyzer         │ │   │
-│  │  └────────┘ └──────────┘ └───────────────────┘ │   │
-│  └─────────────────────────────────────────────────┘   │
-├────────────────────────────────────────────────────────┤
-│  ┌──────────────┐  ┌─────────────┐  ┌──────────────┐  │
-│  │ ~/.claude/    │  │ ~/.kerf/    │  │  .claude/    │  │
-│  │ projects/     │  │ kerf.db    │  │ settings.json│  │
-│  │ *.jsonl       │  │ (SQLite)   │  │ (hooks)      │  │
-│  └──────────────┘  └─────────────┘  └──────────────┘  │
-└────────────────────────────────────────────────────────┘
+ Claude Code / Codex CLI / external / OTel session logs
+                       │
+        adapters → IngestService (kerf sync, automatic before reports)
+                       │
+                ~/.kerf/kerf.db (SQLite)
+                       │
+   ┌──────────┬────────┼─────────┬──────────┬────────────┐
+   ▼          ▼        ▼         ▼          ▼            ▼
+ summary   report    ci      query (SQL)  MCP server   doctor
+
+ Live path (no database writes):
+ Claude Code ── PreToolUse / Stop hooks, status line ──► dist/hook.js
+                                                          │
+                     spend index (~/.kerf/spend-index.json) + native cost
+                                                          │
+                                  limits (guard) ──► allow / deny / warn
 ```
 
 ## Project Structure
@@ -47,86 +37,27 @@ Bulk sources that don't fit the one-file-one-session model — external addition
 kerf-cli/
 ├── src/
 │   ├── adapters/               # Pluggable per-tool ingest layer
-│   │   ├── types.ts            # IngestAdapter contract + AdapterSessionFile
-│   │   ├── registry.ts         # getAdapters() / getAdapterById()
-│   │   ├── claudeCode.ts       # Claude Code adapter (~/.claude/projects)
-│   │   ├── codex.ts            # Codex CLI adapter (~/.codex/sessions)
-│   │   ├── external.ts         # external-additions.json (Cursor/Copilot/…)
-│   │   └── otel.ts             # OpenTelemetry GenAI log sources
-│   ├── cli/                    # CLI layer
-│   │   ├── index.ts            # Entry point (Commander.js)
-│   │   ├── commands/
-│   │   │   ├── sync.ts         # Adapter-driven ingest (--tool filter)
-│   │   │   ├── summary.ts      # Cost summary (--by-tool, --tool)
-│   │   │   ├── sessions.ts     # Session list/detail (Tool column)
-│   │   │   ├── efficiency.ts   # Model + cross-tool optimization
-│   │   │   ├── cache.ts        # Cache hit-rate analysis
-│   │   │   ├── forecast.ts     # Spend projection
-│   │   │   ├── watch.ts        # Real-time dashboard (--alerts)
-│   │   │   ├── monitor.ts      # Headless anomaly alerts
-│   │   │   ├── estimate.ts     # Pre-flight cost estimation
-│   │   │   ├── budget.ts       # Budget management
-│   │   │   ├── audit.ts        # Ghost token audit
-│   │   │   ├── report.ts       # Historical reports
-│   │   │   ├── query.ts        # Read-only SQL
-│   │   │   ├── import.ts       # Budget + external import
-│   │   │   └── init.ts         # Setup & hook installation
-│   │   └── ui/
-│   │       ├── Dashboard.tsx   # Main Ink dashboard
-│   │       ├── CostMeter.tsx   # Token burn rate gauge
-│   │       ├── ContextBar.tsx  # Context window fill bar
-│   │       ├── BudgetAlert.tsx # Budget threshold warnings
-│   │       └── EstimateCard.tsx# Pre-flight estimate display
-│   ├── pricing/                # prices.json snapshot, registry (lookup), update (LiteLLM), autoRefresh, pending
-│   ├── core/                   # Business logic
-│   │   ├── parser.ts           # Claude Code JSONL parser
-│   │   ├── ingest.ts           # Adapter-driven SQLite ingest (writeSession)
-│   │   ├── costCalculator.ts   # Cost math (rates come from src/pricing/)
-│   │   ├── tokenCounter.ts     # Token counting + context overhead
-│   │   ├── estimator.ts        # Pre-flight cost estimation
-│   │   ├── forecaster.ts       # Week/month spend projection
-│   │   ├── anomalyDetector.ts  # Cost-spike / cache-drop detection
-│   │   ├── alerts.ts           # Alert dispatch (terminal/desktop/webhook)
-│   │   ├── efficiencyAnalyzer.ts   # Model distribution + savings
-│   │   ├── crossToolAnalyzer.ts    # Cross-tool optimization recs
-│   │   ├── cacheReporter.ts    # Cache hit/miss analysis
-│   │   ├── budgetManager.ts    # SQLite budget CRUD
-│   │   └── config.ts           # Constants, paths & alert config
-│   ├── audit/                  # Audit modules
-│   │   ├── ghostTokens.ts      # Ghost token overhead calculator
-│   │   ├── claudeMdLinter.ts   # CLAUDE.md attention curve scorer
-│   │   ├── mcpAnalyzer.ts      # MCP server token cost analysis
-│   │   └── recommendations.ts  # Actionable optimization suggestions
-│   ├── hooks/                  # Claude Code hook system
-│   │   ├── entry.ts            # dist/hook.js: fast entry (no commander/Ink/React)
-│   │   ├── handlers.ts         # pre-tool-use / stop / notification handlers
-│   │   └── installer.ts        # Idempotent settings.json install / remove
-│   ├── guard/                  # Spend limits
-│   │   ├── spendIndex.ts       # Incremental per-transcript cost index
-│   │   ├── limits.ts           # Budget + limit evaluation (read-only DB)
-│   │   ├── run.ts              # Per-run baseline/spend (KERF_GUARD_RUN)
-│   │   ├── runner.ts           # kerf guard: spawn, poll, stop, exit codes
-│   │   ├── override.ts         # kerf guard allow
-│   │   └── runaway.ts          # Runaway rules + per-session hook state
-│   ├── db/
-│   │   ├── schema.ts           # SQLite schema & init
-│   │   └── migrations.ts       # Database migrations
+│   ├── cli/
+│   │   ├── index.ts            # Entry point: buildProgram() + runCli()
+│   │   ├── program.ts          # Command tree, main help (advanced commands hidden)
+│   │   ├── removed.ts          # Stubs for commands removed in 4.0
+│   │   ├── run.ts / exit.ts    # One exit path; waits for the price refresh
+│   │   └── commands/           # init, guard, budget, summary, sessions, report, ci, doctor,
+│   │                           # query, mcp, pricing, import, sync, statusline, hook, monitor
+│   ├── pricing/                # prices.json snapshot, registry, update (LiteLLM), autoRefresh, pending
+│   ├── core/                   # parser, ingest, costCalculator, forecaster, anomalyDetector,
+│   │                           # cacheHealthMonitor, alerts, budgetManager, config, paths, sqlGuard
+│   ├── hooks/                  # dist/hook.js entry, handlers, status line, installer
+│   ├── guard/                  # spend index, limits, runner, override, runaway, native cost,
+│   │                           # cross-check, transcript watch
+│   ├── mcp/                    # MCP server and tools (kerf_summary, kerf_query, kerf_forecast,
+│   │                           # kerf_budget_status)
+│   ├── db/                     # schema and migrations
 │   └── types/
-│       ├── jsonl.ts            # JSONL log types
-│       ├── pricing.ts          # Model pricing types
-│       └── config.ts           # Config & audit types
-├── tests/
-│   ├── parser.test.ts
-│   ├── costCalculator.test.ts
-│   ├── estimator.test.ts
-│   ├── tokenCounter.test.ts
-│   └── fixtures/
-│       ├── sample-session.jsonl
-│       └── sample-claude-md.md
-├── package.json
-├── tsconfig.json
-├── tsup.config.ts
-└── vitest.config.ts
+├── plugin/                     # Claude Code plugin (hooks, MCP server, /kerf:cost skill)
+├── tests/                      # vitest; fixtures in tests/fixtures/
+├── scripts/                    # bench.mjs, refresh-bundle.ts
+├── package.json, tsconfig.json, tsup.config.ts, vitest.config.ts
 ```
 
 ## Technology Stack
@@ -134,19 +65,14 @@ kerf-cli/
 | Component | Technology | Why |
 |-----------|-----------|-----|
 | CLI framework | Commander.js | Subcommand routing, option parsing |
-| Terminal UI | Ink 5 (React 18) | Interactive dashboard with live updates |
 | Database | better-sqlite3 | Synchronous access, fast for CLI tools |
-| File watching | chokidar | Cross-platform file change detection |
 | Dates | Day.js | Lightweight, immutable date operations |
-| Colors | chalk | Terminal color output |
-| Bundler | tsup | Fast ESM bundling with shebang support |
+| Colors / spinner | chalk, ora | Terminal output |
+| MCP | @modelcontextprotocol/sdk | `kerf mcp` server |
+| Bundler | tsup | Two ESM entries: `dist/index.js` (CLI) and `dist/hook.js` (hooks, status line) |
 | Testing | vitest | Fast, ESM-native test runner |
 
 ## Key Design Decisions
-
-### Token counting: heuristic over API
-
-kerf-cli uses `characters / 3.5` as a fast local heuristic instead of calling the Anthropic token counting API. This keeps the tool instant and dependency-free. For actual session costs, it reads the authoritative `total_cost_usd` field from JSONL logs when available.
 
 ### Synchronous SQLite
 
@@ -158,60 +84,14 @@ To avoid floating point drift in financial calculations:
 ```typescript
 const cost = (tokens * pricePerMillion) / 1_000_000;
 ```
-When `total_cost_usd` is present in the JSONL, it's used as the authoritative source.
 
 ### JSONL message deduplication
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
 
-### Context overhead constants
+### Removed in 4.0
 
-```
-System prompt:      14,328 tokens (fixed)
-Built-in tools:     15,000 tokens (fixed, 24 tools)
-MCP tools:          ~600 tokens per tool (variable)
-CLAUDE.md:          variable (parsed from file)
-Autocompact buffer: 33,000 tokens (fixed)
-Context window:     200,000 tokens total
-```
-
-### CLAUDE.md attention curve
-
-Claude's attention follows a U-shaped curve across the context. kerf-cli maps each CLAUDE.md section to an attention zone:
-- **0-30%:** High attention (top of file)
-- **30-70%:** Low attention ("dead zone")
-- **70-100%:** High attention (bottom of file)
-
-Critical rules (NEVER, ALWAYS, MUST, CRITICAL) in the dead zone are flagged for reordering.
-
-## Data Flow
-
-### Watch command
-```
-~/.claude/projects/*.jsonl → parser.ts → costCalculator.ts → Dashboard.tsx
-         ↑ chokidar watches        ↓ React state updates every 2s
-```
-
-### Estimate command
-```
-task description → estimator.ts → complexity detection → turn estimation
-                         ↓
-                  tokenCounter.ts → context overhead
-                         ↓
-                  costCalculator.ts → pricing per model
-                         ↓
-                  EstimateCard.tsx (or JSON output)
-```
-
-### Audit command
-```
-CLAUDE.md → claudeMdLinter.ts → section analysis + attention scoring
-.mcp.json → mcpAnalyzer.ts   → tool count + token overhead
-                    ↓
-           ghostTokens.ts → total overhead + grade
-                    ↓
-           recommendations.ts → prioritized actions
-```
+`kerf watch`, `dashboard`, `estimate`, `efficiency`, `cache`, `forecast`, `audit` and `roi`, the MCP tool `kerf_efficiency`, the Ink UI, the web dashboard, the token counter, the streaming file watcher (and `chokidar`), the CLAUDE.md audit and the context-window estimates are gone. Each removed command is a stub in `src/cli/removed.ts` that names its replacement and exits 1. The forecast logic (`core/forecaster.ts`) stays: it backs `kerf_forecast`, the `/kerf:cost` skill and the projection in the spend summary.
 
 ## Hooks and the budget fast path
 
@@ -224,7 +104,7 @@ Claude Code runs hooks as commands and passes JSON on stdin (reference: https://
 | Any error | exit 0, no stdout | Fail open |
 | Script missing | node exits 1 | Non-blocking error; tool call proceeds |
 
-`dist/hook.js` is a separate tsup entry, so a hook call never loads commander, Ink or React. Spend comes from `SpendIndex` (`~/.kerf/spend-index.json`): per transcript it stores the byte offset already read and the cost per local day, so each call reads only appended lines. Budgets come from `budget-cache.json`, refreshed when `kerf.db` or its WAL changes; SQLite is opened (read-only) only on a cache miss. `tests/hooks.test.ts` spawns the built hook and records its time over bare `node` (about 50 ms on a Windows dev machine).
+`dist/hook.js` is a separate tsup entry, so a hook call never loads commander or the CLI commands. Spend comes from `SpendIndex` (`~/.kerf/spend-index.json`): per transcript it stores the byte offset already read and the cost per local day, so each call reads only appended lines. Budgets come from `budget-cache.json`, refreshed when `kerf.db` or its WAL changes; SQLite is opened (read-only) only on a cache miss. `tests/hooks.test.ts` spawns the built hook and records its time over bare `node` (about 50 ms on a Windows dev machine).
 
 Claude Code names a project's transcript directory by replacing every non-alphanumeric character of the path with `-` (`D:\work\my.app` becomes `D--work-my-app`). The drive letter's case can differ, so lookups are case-insensitive. Hooks use `transcript_path` from the hook input directly.
 

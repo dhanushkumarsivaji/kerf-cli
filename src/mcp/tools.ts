@@ -1,7 +1,5 @@
 import type Database from "better-sqlite3";
 import { prepareReadOnly } from "../core/sqlGuard.js";
-import { analyzeModelDistribution } from "../core/efficiencyAnalyzer.js";
-import { analyzeCrossTool } from "../core/crossToolAnalyzer.js";
 import { forecastSpend } from "../core/forecaster.js";
 import { BudgetManager } from "../core/budgetManager.js";
 
@@ -37,18 +35,6 @@ export const MCP_TOOLS = [
         sql: { type: "string", description: "A read-only SELECT query" },
       },
       required: ["sql"],
-    },
-  },
-  {
-    name: "kerf_efficiency",
-    description:
-      "Model-usage efficiency report plus cross-tool/cross-model optimization recommendations (estimated savings).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        period: { type: "string", enum: ["today", "week", "month", "all"] },
-        tool: { type: "string", description: "Filter to a tool id" },
-      },
     },
   },
   {
@@ -165,19 +151,6 @@ function query(db: Database.Database, args: { sql?: string }): unknown {
   return { columns, rowCount: allRows.length, truncated, rows };
 }
 
-function efficiency(
-  db: Database.Database,
-  args: { period?: string; tool?: string },
-): unknown {
-  const period = args.period ?? "month";
-  if (!VALID_PERIODS.includes(period as never)) {
-    throw new Error(`Invalid period: ${period}. Use today|week|month|all.`);
-  }
-  const report = analyzeModelDistribution(db, period, undefined, args.tool);
-  const crossToolRecommendations = analyzeCrossTool(db);
-  return { report, crossToolRecommendations };
-}
-
 function forecast(db: Database.Database, args: { period?: string }): unknown {
   const period = args.period ?? "month";
   if (period !== "week" && period !== "month") {
@@ -213,8 +186,6 @@ export function runTool(
       return summary(db, args);
     case "kerf_query":
       return query(db, args);
-    case "kerf_efficiency":
-      return efficiency(db, args);
     case "kerf_forecast":
       return forecast(db, args);
     case "kerf_budget_status":

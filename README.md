@@ -7,7 +7,6 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node 20+](https://img.shields.io/badge/node-20%2B-green.svg)]()
 
-![kerf dashboard](docs/assets/dashboard.png)
 
 > Real screenshot from a live machine — `$178.04 spent in the last 7 days, 25 sessions, 98% cache hit rate, 37% of weekly budget used, $141/mo potential savings`.
 
@@ -106,11 +105,8 @@ kerf sync
 # Step 3 — see what you've spent
 kerf summary
 
-# Step 4 — find wasted money
-kerf efficiency
-
-# Step 5 — open the visual dashboard
-kerf dashboard
+# Step 4 — see every limit and how much of it is used
+kerf guard status
 ```
 
 That's it. From here, `kerf sync` + `kerf summary` is your daily habit. Everything else is when you want to dig deeper.
@@ -132,10 +128,10 @@ Claude Code logs          Codex CLI logs           External / OTel
                                  │
                     ~/.kerf/kerf.db  (SQLite)
                                  │
-          ┌──────────────────────┼──────────────────────┐
-          ▼                      ▼                      ▼
-     CLI commands          Web dashboard          SQL queries
-  (summary, efficiency…)  (kerf dashboard)    (kerf query "…")
+               ┌─────────────────┴─────────────────┐
+               ▼                                   ▼
+          CLI commands                        SQL queries
+     (summary, report, guard…)             (kerf query "…")
 ```
 
 Because all data is local SQLite, every command responds instantly — even with years of session history.
@@ -339,112 +335,6 @@ Example (anomaly detection built in):
 
 ---
 
-#### `kerf forecast` — where am I headed this month?
-
-Projects your total spend for the current week or month based on how much you've spent so far, compared to your typical spend in prior periods.
-
-```bash
-kerf forecast                # project this month's total
-kerf forecast --period week  # project this week's total
-kerf forecast --json
-```
-
-Example:
-```
-  kerf forecast — this month
-
-  Spent so far:    $86.40
-  Daily run-rate:  $8.64/day
-  Projected total: $259.20  ($172.80 remaining)
-  vs. your usual:  ↑ 18% above
-  Confidence:      high
-```
-
-**Confidence** is how much of the period has elapsed. After 3+ weeks it's `high`; in the first few days it's `low` — the projection is a rough extrapolation.
-
-> A one-line version of this forecast also appears automatically at the bottom of `kerf summary --period week` and `kerf summary --period month`.
-
----
-
-#### `kerf efficiency` — am I wasting money on expensive models?
-
-The most actionable command. Tells you how much you'd save if you moved Opus traffic to Sonnet, and which sessions are driving the most cost.
-
-```bash
-kerf efficiency                      # last 30 days (default)
-kerf efficiency --period week
-kerf efficiency --period month
-kerf efficiency --period all
-kerf efficiency --project ~/code/app   # filter to one project
-kerf efficiency --tool codex           # filter to one tool
-kerf efficiency --expensive-sessions   # list the 10 most expensive sessions
-kerf efficiency --cross-tool           # cross-model + cross-tool optimization tips (experimental)
-kerf efficiency --json
-```
-
-Example:
-```
-  kerf efficiency report  (month)
-
-  Estimated savings: $144.55 (72.0% of spend)
-  if Opus traffic were routed to Sonnet for this month.
-
-  Total spend: $200.69
-
-  Model breakdown:
-    opus     $180.69  (90.0% — 2569 msgs, 30 sessions) ##############################
-    sonnet    $13.22  ( 6.6% — 365 msgs,   3 sessions) ##
-    haiku      $6.78  ( 3.4% — 239 msgs,  21 sessions) #
-```
-
-**What is `--cross-tool`?** When you use multiple tools (Claude Code + Codex), kerf can identify cases where you're doing similar work on a more expensive tool. It produces ranked recommendations:
-```
-  Cross-tool optimization:
-    $29.31/mo  Routing Opus traffic to Sonnet would save ~$29.31/month
-               380 Opus messages across 1 sessions in the last 30 days
-```
-
-**Run this weekly.** If your Opus share is over 50%, you're leaving significant money on the table.
-
----
-
-#### `kerf cache` — is my context caching working?
-
-Claude's prompt caching can reduce costs by up to 90% on repeated context. This command shows how much you're benefiting from it — and how much you're leaving on the table.
-
-```bash
-kerf cache                       # last 30 days
-kerf cache --period week
-kerf cache --period month
-kerf cache --period all
-kerf cache --project ~/code/app  # filter to one project
-kerf cache --tool codex          # filter to one tool
-kerf cache --poor-sessions       # list sessions with low cache utilization
-kerf cache --json
-```
-
-Example:
-```
-  kerf cache report  (month)
-
-  Cache hit rate: 98.7%  (102.1M read / 102.1M cacheable)
-
-  Tokens:
-    Input (uncached):    13.4K
-    Cache reads:        102.1M
-    Cache creation:       1.3M
-
-  Cost breakdown:
-    Cache read cost:    $30.62
-    Non-cached input:    $0.04
-    Saved by cache:    $275.54   ← money cache saved you
-    Could still save:    $0.00   ← additional savings at 80% hit rate
-```
-
-A hit rate above 70% is healthy. Below 30%, your sessions are probably starting cold too often — consider keeping sessions alive longer or reducing how often you restart Claude Code.
-
----
-
 #### `kerf query` — write your own SQL queries
 
 For when you want to ask a question kerf doesn't have a built-in command for. Runs directly against the SQLite database. Completely **read-only** — write operations (INSERT, UPDATE, DELETE, etc.) are rejected.
@@ -497,31 +387,6 @@ Every row in the database carries a `tool` column (`claude-code`, `codex`, `curs
 ---
 
 ### Watching your spend in real time
-
----
-
-#### `kerf watch` — live terminal dashboard
-
-Opens a real-time dashboard in your terminal that updates every 2 seconds while Claude Code is running. Open this in a second terminal tab alongside your Claude Code session.
-
-```bash
-kerf watch                         # auto-finds your active session
-kerf watch --session abc123        # watch a specific session by its ID
-kerf watch --project ~/code/app    # filter to a specific project
-kerf watch --interval 5000         # refresh every 5 seconds instead of 2
-kerf watch --alerts                # also fire desktop notifications for anomalies
-```
-
-The dashboard shows:
-- **Cost meter** — how much you've spent this session and at what rate
-- **Context bar** — how full your context window is (helps you know when to start a new session)
-- **Cache health** — HEALTHY / DEGRADED / BROKEN with the current hit rate
-- **Anomaly alerts** — if a turn costs 5× more than usual or cache suddenly drops
-- **Recent messages** — last 8 messages with per-turn cost and cache ratio
-
-Press `q` to quit, `b` to toggle the budget view.
-
-> **Note:** `kerf watch` requires a real terminal (TTY). It won't work piped into another command or in a non-interactive environment.
 
 ---
 
@@ -691,79 +556,6 @@ Run spend counts every Claude Code session in the same project folder while the 
 
 ---
 
-#### `kerf estimate` — know the cost before you start *(experimental)*
-
-Before starting a big Claude Code task, ask kerf to estimate what it will cost. Uses complexity signals (keywords, file sizes) to predict the number of turns and cost range.
-
-```bash
-kerf estimate "fix the login bug"
-kerf estimate "rewrite the entire auth module"
-kerf estimate "add a new dashboard page with charts"
-
-kerf estimate --compare "add OAuth login"      # compare Sonnet vs Opus vs Haiku side-by-side
-kerf estimate --model opus "complex task"       # estimate for a specific model
-kerf estimate --files 'src/auth/*.ts' "refactor auth"  # include file context in the estimate
-kerf estimate --precise "refactor the parser"  # use Anthropic's API for exact token counts (needs ANTHROPIC_API_KEY)
-kerf estimate --json "any task"
-```
-
-Example `--compare` output:
-```
-  kerf-cli estimate: 'add OAuth login'
-  Complexity: moderate
-
-  Model      Turns      Low       Expected   High
-  -------------------------------------------------------
-  sonnet     10-32      $0.96     $1.68      $2.65
-  opus       10-32      $4.78     $8.38      $13.26
-  haiku      10-32      $0.25     $0.45      $0.71
-
-  Cheapest: haiku at $0.45
-  Priciest: opus at $8.38
-```
-
-The estimate is a range, not a guarantee. Actual cost depends on how many turns it takes, which files Claude Code reads, and whether it uses tools. Use it as a gut-check before committing to a large task on Opus.
-
----
-
-#### `kerf audit` — find invisible token waste
-
-Your 200K context window fills up with "ghost tokens" — system prompts, built-in tools, MCP server definitions, and the CLAUDE.md file — before you type a single word. This command quantifies that overhead and grades your setup.
-
-```bash
-kerf audit                    # full audit with all checks
-kerf audit --claude-md-only   # only analyse your CLAUDE.md file
-kerf audit --mcp-only         # only analyse MCP server token cost
-kerf audit --fix              # auto-reorder CLAUDE.md to put critical rules where Claude reads them best
-kerf audit --json
-```
-
-Example output:
-```
-  kerf-cli audit report
-
-  Context Window Health: B (69% usable)
-
-  Ghost Token Breakdown:
-    System prompt:         14,328 tokens   (7.2%)
-    Built-in tools:        15,000 tokens   (7.5%)
-    MCP tools (0 servers):      0 tokens   (0.0%)
-    CLAUDE.md:                427 tokens   (0.2%)
-    Autocompact buffer:    33,000 tokens  (16.5%)
-    ─────────────────────────────────────────────
-    Total overhead:        62,755 tokens  (31.4%)
-    Effective window:     137,245 tokens  (68.6%)
-
-  CLAUDE.md Analysis:
-    1 critical rule in the low-attention dead zone (lines 30-70%)
-```
-
-**Grades:** A (>70% usable) · B (50-70%) · C (30-50%) · D (<30%)
-
-**The CLAUDE.md attention trick:** Claude's attention is U-shaped — it pays most attention to the first 30% and last 30% of your CLAUDE.md, and least attention to the middle 40%. Critical rules (NEVER, ALWAYS, MUST) buried in the middle often get ignored. `kerf audit --fix` automatically reorders them to the attention zones. It makes a `.kerf-backup` first so you can undo it.
-
----
-
 ### Keeping prices accurate
 
 kerf ships with a price list for current Claude, OpenAI and Gemini models, taken from each provider's official pricing page (see `kerf pricing list`). Prices change and new models appear, so kerf keeps the list fresh on its own:
@@ -851,33 +643,6 @@ Exit codes: `0` = within limit, `1` = over limit, `2` = bad arguments.
     max-usd: "20"           # optional — fail the job if over $20
     comment-summary: "true" # append the report to the job summary
 ```
-
----
-
-#### `kerf roi` — is it paying off? *(exploratory)*
-
-A rough "value for money" view that correlates your AI spend against code delivery (commits and merges) for the current repository. Helpful for the recurring question every manager asks: "what are we getting for this spend?"
-
-```bash
-kerf roi                    # this month (default)
-kerf roi --period week      # this week
-kerf roi --period all       # all time
-kerf roi --json
-```
-
-Example:
-```
-  kerf roi — month
-
-  Spent:    $23.01
-  Commits:  9
-  Merges:   0
-  Cost / commit: $2.56
-
-  Exploratory: commits/merges are a rough delivery proxy.
-```
-
-> Commit counts are a coarse proxy. They don't measure code quality, complexity, or impact. Use this as a conversation starter, not a hard metric.
 
 ---
 
@@ -981,16 +746,11 @@ Any AI coding tool that emits the [OpenTelemetry GenAI conventions](https://open
 # Morning: check yesterday's spend
 kerf summary --period week
 
-# Before a big task: estimate cost and check your budget
-kerf estimate --compare "the task I'm about to start"
-kerf budget show
+# Before a big task: check every limit and how much of it is used
+kerf guard status
 
-# Any time: open the visual dashboard
-kerf dashboard
-
-# Weekly: find wasted money
-kerf efficiency
-kerf cache
+# Weekly: where the money went, with the cache hit rate
+kerf report --period week
 
 # When something seems wrong: diagnose
 kerf doctor
@@ -1016,18 +776,11 @@ kerf report --period week
 | `kerf sessions` | List recent sessions |
 | `kerf sessions <id>` | Full detail for one session |
 | `kerf report` | Detailed report with anomaly detection |
-| `kerf efficiency` | Find wasted spend on expensive models |
-| `kerf efficiency --cross-tool` | Cross-tool optimization tips *(experimental)* |
-| `kerf forecast` | Project spend to end of week/month |
-| `kerf cache` | Cache hit rate and savings analysis |
 | `kerf query "<sql>"` | Run custom SQL against the analytics database |
 | `kerf query --examples` | Show example SQL queries |
-| `kerf watch` | Live terminal dashboard (while Claude Code is running) |
-| `kerf watch --alerts` | Live dashboard + desktop notifications |
 | `kerf monitor` | Background alert watcher (headless) |
 | `kerf monitor --once` | Check once and exit |
 | `kerf monitor --webhook <url>` | Send alerts to Slack/Discord |
-| `kerf dashboard` | Open visual web dashboard in browser |
 | `kerf budget set <$> --period <p>` | Set a spending limit |
 | `kerf budget show` | Show current budget and spend |
 | `kerf budget list` | Show all project budgets |
@@ -1043,16 +796,11 @@ kerf report --period week
 | `kerf guard limits --soft-landing on` | Ask Claude to wrap up near a limit |
 | `kerf guard limits --runaway warn\|block` | Detect runaway sessions |
 | `kerf hook <event>` | Run a hook handler by hand (reads hook JSON on stdin) |
-| `kerf estimate "<task>"` | Estimate cost before starting *(experimental)* |
-| `kerf estimate --compare "<task>"` | Compare Sonnet vs Opus vs Haiku |
-| `kerf audit` | Find invisible token waste |
-| `kerf audit --fix` | Reorder CLAUDE.md, asks first *(experimental)* |
 | `kerf import` | Import historical Claude Code data into budget tables |
 | `kerf import --external [path]` | Import Cursor/Copilot/other tool data |
 | `kerf mcp` | Start MCP server (ask AI assistants about your spend) |
 | `kerf ci report` | Report branch AI cost as Markdown or JSON |
 | `kerf ci gate --max <$>` | Fail CI/build when branch cost is too high |
-| `kerf roi` | Spend vs commits/merges *(experimental)* |
 | `kerf pricing list` | Show the price used for each model |
 | `kerf pricing update` | Refresh prices from the LiteLLM public price list |
 | `kerf pricing unknown` | List models in your data that have no price |
@@ -1068,14 +816,7 @@ kerf report --period week
 
 ---
 
-## Estimates and experimental features
-
-- **Experimental:** `kerf estimate`, `kerf roi`, `kerf audit --fix` and the cross-tool tips in `kerf efficiency`. They use heuristics; treat their numbers as rough. `audit --fix` shows the change and asks before writing (use `--yes` in scripts).
-- **Context-window numbers** in `kerf audit` and the live dashboard are estimates: a 200,000-token window, 14,328 system-prompt tokens, 15,000 built-in-tool tokens, a 33,000-token autocompact buffer and 600 tokens per MCP tool. Many current Claude models have a 1M window. Override them in `~/.kerf/config.json`:
-
-```json
-{ "context": { "windowTokens": 1000000, "autocompactBufferTokens": 33000 } }
-```
+## Estimates
 
 - **Costs** are computed from token counts and the price list (`kerf pricing list`), like Claude Code's own estimate; your invoice is the source of truth.
 
@@ -1083,8 +824,9 @@ kerf report --period week
 
 - **Everything stays on your machine.** Session data, cost calculations, and the database never leave your computer.
 - **No telemetry.** kerf does not phone home.
-- **No API key needed** for core features. The only optional network call is `kerf estimate --precise`, which uses Anthropic's free token-counting API if you have `ANTHROPIC_API_KEY` set.
-- **The one outbound call that's opt-in:** `kerf monitor --webhook <url>` sends anomaly alert text to a webhook URL you explicitly configure. It sends only the alert description — no session content, no file paths.
+- **No API key needed.**
+- **Network:** once a day at most, kerf downloads LiteLLM's public price list (a plain download; nothing is sent). Turn it off with `KERF_PRICING_AUTO_REFRESH=0` (see "Keeping prices accurate").
+- **Opt-in outbound call:** `kerf monitor --webhook <url>` sends anomaly alert text to a webhook URL you explicitly configure. It sends only the alert description — no session content, no file paths.
 - **Your database is yours.** `~/.kerf/kerf.db` is a standard SQLite file. Open it with any SQLite client, back it up, or delete it.
 - **Open source, MIT licensed.** Read every line of code at [github.com/dhanushkumarsivaji/kerf-cli](https://github.com/dhanushkumarsivaji/kerf-cli).
 

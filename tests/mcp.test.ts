@@ -85,12 +85,9 @@ describe("runTool", () => {
     expect(() => runTool(db, "kerf_query", { sql: "  " })).toThrow();
   });
 
-  it("kerf_efficiency returns a report", () => {
-    seed(db, { model: "claude-opus-4-20250514", cost: 10 });
-    const res = runTool(db, "kerf_efficiency", { period: "all" }) as any;
-    expect(res.report).toBeDefined();
-    expect(res.report.totalCostUsd).toBeCloseTo(10, 5);
-    expect(Array.isArray(res.crossToolRecommendations)).toBe(true);
+  it("kerf_efficiency was removed in 4.0", () => {
+    expect(MCP_TOOLS.map((t) => t.name)).not.toContain("kerf_efficiency");
+    expect(() => runTool(db, "kerf_efficiency", {})).toThrow(/unknown tool/i);
   });
 
   it("kerf_forecast returns a projection", () => {

@@ -5,7 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [Unreleased] - 4.0.0
+
+### Breaking changes
+kerf 4.0 keeps the commands that help you stay within a budget or explain a bill. Removed commands still exist as stubs: they print one line naming the replacement and exit 1.
+
+| Old command | Replacement |
+|---|---|
+| `kerf roi` | `kerf report --by branch` |
+| `kerf estimate` | `kerf report` |
+| `kerf efficiency` | `kerf report --by model` |
+| `kerf cache` | `kerf report` (shows the cache hit rate) |
+| `kerf forecast` | `kerf status` (shows the projection) |
+| `kerf audit` | `kerf doctor` |
+| `kerf watch` | `kerf status`, or the status line (`kerf init`) |
+| `kerf dashboard` | `kerf report` |
+| MCP tool `kerf_efficiency` | removed; `kerf_summary`, `kerf_forecast`, `kerf_budget_status` and `kerf_query` remain |
+
+- Advanced commands (`query`, `mcp`, `pricing`, `import`, `sync`, `statusline`, `hook`, `monitor`) no longer appear on the main help screen. They work as before; `kerf help <command>` documents each.
+- Runtime dependencies `glob`, `ink`, `react` and `chokidar` are gone: 6 direct dependencies instead of 10, 147 installed packages (28.2 MB) instead of 196 (37.4 MB). The npm package is 437 kB unpacked instead of 1.5 MB (the dashboard screenshot is gone too).
+- The `context` section of `~/.kerf/config.json` (context-window estimates for `audit` and `watch`) is no longer read.
+- The web dashboard is gone, including its page that loaded React from a public CDN.
 
 ### Added: sessions that save no transcript
 - **Cause, measured on Claude Code 2.x:** an interactive `claude` that inherits `CLAUDE_CODE_CHILD_SESSION=1` saves no transcript. That happens when it is started from inside another Claude Code session: a terminal, editor or script opened from one. Removing only that variable, or setting `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`, brings the transcript back ([env-vars](https://code.claude.com/docs/en/env-vars)).

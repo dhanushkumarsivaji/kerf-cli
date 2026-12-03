@@ -3,15 +3,14 @@
 ## Project Overview
 TypeScript CLI: spend guardrail for AI coding agents (Claude Code, Codex CLI, …): accurate costs, hard limits, live warnings.
 Name origin: kerf = width of material removed by a cutting tool (token waste).
-Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); hooks need a stable install path. Uses Ink (React for CLI) for terminal UI.
+Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); hooks need a stable install path. No terminal UI framework (Ink and React were removed in 4.0).
 
 ## Architecture
-- CLI: Commander.js for subcommands, Ink for interactive UI
+- CLI: Commander.js; src/cli/program.ts builds the tree; main help shows the core commands, advanced ones are hidden; removed commands are stubs in src/cli/removed.ts
 - Data: Parse JSONL from ~/.claude/projects/, SQLite for budgets
 - Hooks: one Node entry point, dist/hook.js <event> (src/hooks/), registered in Claude settings.json or via the plugin in plugin/
 - Limits: src/guard/ (spend index, limits, kerf guard runner, runaway detection)
 - Prices: src/pricing/prices.json (bundled snapshot) < ~/.kerf/pricing-cache.json (daily auto-refresh from normal commands, never the hook) < ~/.kerf/pricing.json overrides
-- Token counting: character/3.5 heuristic, Anthropic count_tokens API optional
 - Storage: ~/.kerf/kerf.db (SQLite), ~/.kerf/session-log.jsonl
 
 ## Conventions
@@ -41,6 +40,6 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 ## Build
 - tsup bundles to dist/
 - npm prepublishOnly runs build
-- Two entries: dist/index.js (CLI) and dist/hook.js (fast hook/status line path; must not import commander, Ink or React)
+- Two entries: dist/index.js (CLI) and dist/hook.js (fast hook/status line path; must not import commander or CLI commands)
 - `npm run test:bench` checks hook latency (< 100 ms over Node start-up)
 - Target: Node 20+

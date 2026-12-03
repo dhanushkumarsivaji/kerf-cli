@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { KERF_DB_FILE, KERF_UNKNOWN_PENDING } from "../core/paths.js";
+import { REMOVED_COMMANDS } from "./removed.js";
 import { getUnknownModels, loadPricingTable } from "../pricing/registry.js";
 import {
   maybeStartAutoRefresh,
@@ -11,9 +12,10 @@ import {
 /**
  * Glue between the CLI and the automatic price refresh. Commands whose output
  * is a protocol or that must stay fast never refresh: the hook, the status
- * line, the MCP server and `kerf pricing` (which downloads on demand itself).
+ * line, the MCP server, `kerf pricing` (which downloads on demand itself) and the
+ * stubs of removed commands.
  */
-const NO_REFRESH_COMMANDS = new Set(["hook", "statusline", "mcp", "pricing"]);
+const NO_REFRESH_COMMANDS = new Set(["hook", "statusline", "mcp", "pricing", ...Object.keys(REMOVED_COMMANDS)]);
 
 export function commandAllowsRefresh(topLevelCommand: string): boolean {
   return !NO_REFRESH_COMMANDS.has(topLevelCommand);
