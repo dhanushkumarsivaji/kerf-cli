@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Fixed: MCP `kerf_budget_status` wrote to the database
+- It opened its own read-write connection (running migrations, and with a project path writing `usage_snapshots`) although the MCP server is documented as read-only. It now reads budgets through the server's read-only connection and spend from the spend index, so it shows the same figures as `kerf guard status`.
+- The test suite runs with a throwaway home folder, so no test can reach the real `~/.kerf` or `~/.claude`; one test had migrated the developer's real database. CLI tests also resolve symlinked temp folders (macOS `/var` → `/private/var`) the way Claude Code does.
+
 ### Added: live OpenTelemetry receiver (`kerf monitor --otel`)
 - Off by default. Listens on 127.0.0.1 only (default port 4318), accepts OTLP/HTTP JSON at `/v1/logs` (protobuf gets a 415 naming the setting to change), and keeps only an allow-list of fields from Claude Code's `api_request` events. E-mail, account and organization ids, host paths, prompt ids and any other attribute are dropped before storing; a test proves none reaches the file or the database.
 - Events go to `~/.kerf/otel-requests.jsonl` and, on the next sync, into history as `native` rows, only for sessions with no transcript (they replace the status line's single native figure; a transcript replaces both), so nothing is counted twice. Retried exports are stored once (by request id).

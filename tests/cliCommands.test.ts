@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assistantLine } from "./helpers/transcripts.js";
@@ -31,7 +31,8 @@ interface Home {
 
 /** A fresh home folder with a project folder, as a new user would have. */
 function makeHome(): Home {
-  const home = mkdtempSync(join(tmpdir(), "kerf-cli-"));
+  // Claude Code and kerf see the resolved cwd (macOS: /var -> /private/var), so transcript folders must use it too.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "kerf-cli-")));
   const project = join(home, "work", "app");
   mkdirSync(project, { recursive: true });
   const transcriptDir = join(home, ".claude", "projects", project.replace(/[^a-zA-Z0-9]/g, "-"));

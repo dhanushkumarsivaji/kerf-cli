@@ -198,7 +198,7 @@ export class BudgetManager {
   }
 }
 
-function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
+export function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
   switch (period) {
     case "daily":
       return dayjs().startOf("day");
@@ -209,7 +209,7 @@ function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
   }
 }
 
-function getPeriodEnd(period: BudgetPeriod): dayjs.Dayjs {
+export function getPeriodEnd(period: BudgetPeriod): dayjs.Dayjs {
   switch (period) {
     case "daily":
       return dayjs().endOf("day");

@@ -51,6 +51,6 @@ Then just ask your assistant naturally — it calls kerf's tools and answers in 
 | `kerf_summary` | Cost totals + breakdown by model and tool |
 | `kerf_query` | Results of any read-only SQL query |
 | `kerf_forecast` | Projected spend for the current week/month |
-| `kerf_budget_status` | Current budget and how much you've used |
+| `kerf_budget_status` | Current budget and how much you've used (same figures as `kerf guard status`) |
 
 **Safety:** The MCP server is completely read-only. It uses the same write-protection as `kerf query` — any attempt to insert, update, or delete data is rejected. It communicates over stdio only (no network port, no external connections).
