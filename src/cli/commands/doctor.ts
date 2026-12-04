@@ -23,6 +23,8 @@ import {
   KERF_PRICING_STATE,
 } from "../../core/paths.js";
 import { recentMissingTranscripts, type MissingTranscript } from "../../guard/transcriptWatch.js";
+import { findRulesFile, ignoredEntry, readRules, summarizeRules, type IgnoredRules, type RepoRules } from "../../guard/repoRules.js";
+import { loadGuardConfig } from "../../guard/limits.js";
 import type { PricingCacheFile } from "../../types/pricing.js";
 import {
   WARN_AGAIN_MS,
@@ -202,6 +204,13 @@ function runChecks(): Check[] {
 
   // 4e. Sessions that save no transcript, and environment that causes it
   checks.push(transcriptsCheck(recentMissingTranscripts(KERF_NO_TRANSCRIPT, Date.now() - 7 * 86_400_000), process.env, CLAUDE_DIR));
+
+  // 4f. The repository's .kerf.json, if any
+  {
+    const path = findRulesFile(process.cwd());
+    const rules = path ? readRules(path) : null;
+    checks.push(repoRulesCheck(path, rules, path ? ignoredEntry(loadGuardConfig().ignoreRepoRules, path) : null));
+  }
 
   // 5. Hooks installed in Claude settings (global or this project), and runnable
   {
@@ -436,6 +445,27 @@ export function pricesCheck(input: {
     fix = "kerf pricing update --dry-run, then set the price in ~/.kerf/pricing.json if the new one is right";
   }
   return { name: "Prices", status, message: parts.join("; "), fix };
+}
+
+/** The "Repo rules" doctor check (src/guard/repoRules.ts). */
+export function repoRulesCheck(path: string | null, rules: RepoRules | null, ignored: IgnoredRules | null): Check {
+  const name = "Repo rules";
+  if (!path) return { name, status: "ok", message: "no .kerf.json in this repository" };
+  if (ignored) {
+    return { name, status: "ok", message: `${path} is ignored by you since ${ignored.since.slice(0, 10)}`, fix: "kerf guard limits --use-repo-rules" };
+  }
+  if (!rules) return { name, status: "warn", message: `${path} could not be read: no repo rules applied. Your own limits are unchanged.` };
+  if (rules.invalid) {
+    return { name, status: "warn", message: `${path} ${rules.problems.join("; ").replace(/^not/, "is not")}. Your own limits are unchanged.`, fix: "correct .kerf.json, or ignore it here: kerf guard limits --ignore-repo-rules" };
+  }
+  const summary = `${path}: version ${rules.version}, ${summarizeRules(rules)}`;
+  if (rules.problems.length === 0) return { name, status: "ok", message: `${summary}; all valid` };
+  return {
+    name,
+    status: "warn",
+    message: `${path}: ${rules.problems.join("; ")}. Your own limits are unchanged.`,
+    fix: "correct .kerf.json, or ignore it here: kerf guard limits --ignore-repo-rules",
+  };
 }
 
 /** The "Transcripts" doctor check (src/guard/transcriptWatch.ts). */

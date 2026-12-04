@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Added: repo rules (`.kerf.json`)
+- A repository can carry team limits (`sessionUsd`, `dailyUsd`, per-branch caps with an optional `daily`/`weekly`/`monthly` period) and model rules (`warn` or `block` a model pattern on a branch pattern) in a versioned `.kerf.json`. They only ever make limits stricter: each limit is the lower of yours and the repository's, and no key removes or raises one.
+- Data only: numbers, a version and patterns of `A-Z a-z 0-9 . _ / - *` (`*` matches `/` too); no free text, URLs or commands. Unknown keys, invalid rules, newer versions and invalid JSON produce a `kerf doctor` "Repo rules" warning and never loosen anything.
+- Enforced by the PreToolUse hook (block, or warn once per session), `kerf ci gate` (`--max` optional when a branch rule matches) and the status line; every block and warning names `.kerf.json`. `kerf guard status` and `kerf status` show the file, model rules in effect, and an active `kerf guard allow`, which lifts repo limits and model blocks for 30 minutes.
+- `kerf guard limits --ignore-repo-rules` / `--use-repo-rules`: ignore a repository's rules on your machine only; shown wherever limits are shown.
+- The spend index records spend per branch (index version 2; existing indexes are rebuilt once). Benchmark with repo rules on: kerf overhead 46-57 ms.
+
+### Changed: agents cannot lift their own limits through kerf
+- The text Claude reads when a limit or a runaway check blocks it no longer contains the commands that lift it (`kerf guard allow`, `kerf guard limits …`); those are only in the message shown to the user.
+- The PreToolUse hook denies tool calls that run kerf commands which lift or loosen limits (`guard allow`, `guard limits` with a changing flag, `init --remove`/`--plugin`, `--ignore-repo-rules`, old `budget set|remove`), telling Claude that only the user can do that in their own terminal. This stops the obvious route only; an agent could still edit config files directly (documented).
+
 ### Breaking changes
 kerf 4.0 keeps the commands that help you stay within a budget or explain a bill. Removed commands still exist as stubs: they print one line naming the replacement and exit 1.
 

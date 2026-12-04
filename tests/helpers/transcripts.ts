@@ -8,12 +8,13 @@ import type { GuardDeps } from "../../src/guard/limits.js";
 /** One Claude Code assistant line. 1M input tokens of claude-sonnet-4-6 = $3. */
 export function assistantLine(
   id: string,
-  opts: { inputTokens?: number; outputTokens?: number; model?: string; timestamp?: string } = {},
+  opts: { inputTokens?: number; outputTokens?: number; model?: string; timestamp?: string; gitBranch?: string } = {},
 ): string {
   return (
     JSON.stringify({
       type: "assistant",
       timestamp: opts.timestamp ?? new Date().toISOString(),
+      ...(opts.gitBranch ? { gitBranch: opts.gitBranch } : {}),
       message: {
         id,
         model: opts.model ?? "claude-sonnet-4-6",

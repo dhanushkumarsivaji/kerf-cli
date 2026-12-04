@@ -93,6 +93,12 @@ const cost = (tokens * pricePerMillion) / 1_000_000;
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
 
+### Repo rules (`.kerf.json`)
+
+`src/guard/repoRules.ts` finds the nearest `.kerf.json` (upwards to the git root), parses it into `RepoRules` (never throws; every unknown key, invalid rule or newer version becomes a `problems` entry), caches it by mtime and size, reads the branch from `.git/HEAD` (worktree `.git` files included; no git process), and matches `*` patterns. `evaluateGuard` adds `RepoContext` to its result and merges the rules as "lower wins": the session limit is `min(yours, repo)` and records `origin`, `rulesFile`, `rule` and the looser `personalLimit`; `repo-daily` and `branch` are new scopes. Branch spend comes from `FileSpend.branches` (spend per branch per day, from each message's `gitBranch`; index version 2). The current model for model rules is the status line's saved `model.id`, else the transcript's last model. `guard.ignoreRepoRules` in `~/.kerf/config.json` lists files a user ignores.
+
+**Self-override guard.** `loosensKerfLimits(command)` recognises kerf invocations (`kerf`, `kerf-cli`, `npx kerf-cli@…`, `node …/dist/index.js`, `.cmd`) that lift or loosen limits. `handlePreToolUse` checks `tool_input.command` of any tool first, before limits and regardless of an override, and denies with `selfOverrideReason`. `blockReason` (what Claude reads) names the limit and its source only; `userBlockMessage` (the user's `systemMessage`) carries the commands. Documented limitation: direct edits to config files are not caught.
+
 ### The 4.0 command surface
 
 `src/cli/program.ts` registers every command and overrides commander's `visibleCommands`, so the main help lists only `MAIN_COMMANDS`. Aliases (`budget`, `summary`, `sessions`) delegate to the new code (`guard.ts` exports `checkLimits`, `setProjectBudget`, `printProjectBudgets`, `projectBudgetStatus`; `status.ts` exports `runStatus`, `periodTotals`, `periodFilter`) and print a notice from `notices.ts` on stderr.

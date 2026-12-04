@@ -34,6 +34,8 @@ You need Node.js 20 or newer. Install globally: Claude Code's hooks need a stabl
 | `kerf ci` | AI cost for pull requests: `ci report` and `ci gate --max <usd>` |
 | `kerf doctor` | Troubleshooting, with the exact command to fix each problem |
 
+Teams can commit limits and model rules in a [`.kerf.json`](docs/limits.md#repo-rules-kerfjson) file; they can only make limits stricter.
+
 Advanced commands (`query`, `mcp`, `pricing`, `import`, `sync`, `statusline`, `hook`, `monitor`) still work; `kerf help <command>` documents each. Full reference: [docs/commands.md](docs/commands.md).
 
 ## Claude Code plugin

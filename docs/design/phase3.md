@@ -1,47 +1,28 @@
-# Phase 3 design notes (not built)
+# Phase 3 design notes
 
-Short notes for the owner to decide on. Nothing here is implemented.
+Notes for the owner to decide on, one item at a time. Each feature fits inside the existing commands (`guard`, `status`, `report`, `ci`, `doctor`) or a config file; no new top-level commands.
 
-## 1. Repo rules file (`.kerf.json` in the repo)
+## 1. Repo rules file (`.kerf.json`): built
 
-**Goal:** limits that travel with the repository, for example "max $20 per pull request" or "Opus only on `release/*`".
-
-**Shape:**
-```json
-{
-  "limits": { "perBranchUsd": 20, "sessionUsd": 5 },
-  "models": [
-    { "branch": "release/*", "allow": ["claude-opus-*"] },
-    { "branch": "*", "deny": ["claude-fable-*"] }
-  ]
-}
-```
-**How:** `evaluateGuard` already merges several scopes. Add a `repo` scope: read `.kerf.json` from `CLAUDE_PROJECT_DIR`, and compute branch spend from `messages.git_branch` (already recorded) through the spend index. Model rules would be enforced in the PreToolUse hook by reading the session's `lastModel` from the spend index and denying with a message. Note that a hook cannot switch the model, only stop.
-**Risks:** a repo file that limits spend is a policy written by whoever edits the repo. Personal limits (`~/.kerf/config.json`) should win when stricter. Glob matching must not use a new dependency.
-**Effort:** about 2 days with tests.
+Built in 4.0: team limits (session, day, per branch with an optional period) and model rules (`warn` / `block`), stricter-only, data-only, versioned, enforced by the PreToolUse hook, `kerf ci gate` and the status line, validated by `kerf doctor`, ignorable per user (`kerf guard limits --ignore-repo-rules`). See [limits](../limits.md#repo-rules-kerfjson). Built with it: agents can no longer lift their own limits through kerf's commands (the hook denies them, and Claude's block text no longer contains them).
 
 ## 2. Cost per sub-agent
 
-**Goal:** show which sub-agent (Task tool) spent what in a long run.
-**How:** Claude Code writes sub-agent transcripts under `<project>/<session>/subagents/agent-*.jsonl` (kerf already counts them for session limits). Record per-file totals in the spend index (already there: `FileSpend.total`) and map each file to its agent type. The type name comes from the parent transcript's `Task` tool call (`subagent_type`) or the SubagentStart hook input (`agent_type`, per the hooks docs). Show it in `kerf status <id>` and the status line ("sub-agents $1.20").
-**Open question:** whether the sub-agent file name is stable enough to join with the parent's tool_use id. Verify on real transcripts first.
+**Goal:** show which sub-agent spent what in a long session.
+**Known now:** Claude Code writes each sub-agent to `<project>/<session>/subagents/agent-*.jsonl` with an `agent-*.meta.json` beside it (seen on real sessions), and kerf already counts those files for the session limit and the cross-check. OpenTelemetry tags sub-agent requests with `agent.name`.
+**How:** take the agent type from the `.meta.json` if it carries one (check its fields on real transcripts first), else from the parent's `Task`/`Agent` tool call (`subagent_type`). Add `kerf report --by agent` and a sub-agent line in `kerf status <id>`.
 **Effort:** about 1 day.
 
-## 3. Cost per pull request on normal cloud CI
+## 3. Cost per pull request on cloud CI
 
 **Problem:** CI runners do not have developers' transcripts, so `kerf ci report` shows $0 on GitHub-hosted runners.
-**Option A (recommended):** developers' machines record per-branch spend locally (already in `messages.git_branch`). `kerf ci note` writes a small signed summary into the commit as a git note (`refs/notes/kerf`), containing per-commit model, tokens and USD, never prompts. CI reads the notes for the PR's commits and sums them. No server needed; git notes must be pushed explicitly (`git push origin refs/notes/kerf`).
-**Option B:** headless runs on CI itself (`kerf guard -- claude -p …`) already know their spend; write it to the job summary. This covers agent work done *in* CI only.
-**Risks:** notes are easy to forget to push, and the totals are self-reported, not tamper-proof (fine for visibility, not for billing).
-**Effort:** A about 3 days, B about 0.5 day.
+**Option B (build first):** headless runs on CI (`kerf guard --max … -- claude -p …`) already record their spend in a run file. Append a summary to `$GITHUB_STEP_SUMMARY` when it is set, and let `kerf ci report` include those runs. Note: the status line does not run under `claude -p`, so the price table is the live figure; Claude Code's own total only arrives in its final `--output-format json` result. About half a day.
+**Option A (decide after B):** developers' machines record per-branch spend locally (`messages.git_branch`); `kerf ci note` writes a summary into the commit as a git note (`refs/notes/kerf`, pushed explicitly); CI sums the notes for the PR's commits. Self-reported, not tamper-proof; easy to forget to push. About 3 days.
 
 ## 4. Live OpenTelemetry receiver
 
-**Goal:** accept Claude Code's OTel metrics/logs live instead of reading exported files (`src/adapters/otel.ts`).
-**How:** `kerf otel serve` starts an OTLP/HTTP JSON receiver on `127.0.0.1` only (node:http, no new dependency; protobuf would need one, so JSON only). Map the cost and token metrics to the same `ParsedSession` shape the OTel file adapter produces, and write through `IngestService.writeSession`. Needs a bounded queue and back-pressure. Never bind to 0.0.0.0 by default.
-**Check first:** Claude Code's monitoring docs for the exact metric and attribute names, and whether OTLP/HTTP JSON export is supported.
-**Risks:** a listening port is new attack surface (SECURITY.md would need an update); it duplicates data that the transcripts already give kerf for Claude Code. Most useful for tools kerf cannot read directly.
-**Effort:** about 3 days.
-
----
-Please pick which (if any) to build, and in what order.
+**Goal:** accept Claude Code's OpenTelemetry events live.
+**Why it is worth more now:** it is the only source of Claude Code's own per-request cost for sessions that save no transcript (nested sessions), and per sub-agent (`agent.name`).
+**Known now:** OTLP over HTTP with JSON to a receiver on 127.0.0.1 works, but only with `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` (the default is protobuf, which would need a dependency). Each event carries account identity (`user.email`, `user.account_uuid`, `organization.id`); kerf must drop these before storing anything.
+**How:** an option of an existing command (for example `kerf monitor --otel`), bound to 127.0.0.1 only, with a bounded queue, writing through `IngestService` with `cost_source` `native`. SECURITY.md needs a section for the listening port.
+**Effort:** about 3 days. Plan only for now.

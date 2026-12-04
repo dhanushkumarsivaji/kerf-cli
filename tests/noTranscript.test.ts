@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import Database from "better-sqlite3";
+import dayjs from "dayjs";
 import {
   GRACE_MS,
   checkTranscript,
@@ -267,7 +268,7 @@ describe("5. sessions with no transcript count by Claude Code's own figure, neve
     nativeSession(sb, "old", 7, "2020-01-01T00:00:00Z");
     utimesSync(join(sb.nativeDir, "old.json"), new Date("2020-01-01"), new Date("2020-01-01"));
     nativeSession(sb, "mine", 2);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dayjs().format("YYYY-MM-DD"); // local day, as kerf counts days (not the UTC date)
     expect(nativeOnlySpend({ sinceDay: today, transcriptDir: sb.projectDir, projectPath: sb.projectPath }, sb.nativeDir)).toBe(2);
     expect(nativeOnlySpend({ sinceDay: today }, sb.nativeDir)).toBe(7); // all projects: other ($5) + mine ($2); the 2020 session is outside the period
   });

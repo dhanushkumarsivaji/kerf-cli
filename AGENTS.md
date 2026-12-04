@@ -27,4 +27,6 @@ Short map for coding agents working in this repo. Conventions: see CLAUDE.md.
 - Exact dependency versions, ESM, named exports, Day.js. Ask before adding a runtime dependency.
 - The main help shows exactly six commands (`init`, `guard`, `status`, `report`, `ci`, `doctor`); a test enforces it. New features go inside those, or under advanced.
 - `kerf budget check` and `kerf budget show --json` are called by kerf 3 hooks on users' machines: keep their exit codes, silence and JSON.
+- Text that Claude reads in a hook (`permissionDecisionReason`, `additionalContext`) must never contain commands that lift or loosen limits; put them in the user's `systemMessage`. The PreToolUse hook blocks agents from running such kerf commands.
+- `.kerf.json` can only make limits stricter. Never add a key that removes or raises a limit, and never echo free text from it into messages.
 - Do not push, publish, tag, or open PRs/issues without the maintainer's approval.

@@ -50,7 +50,10 @@ kerf guard list                                           # every project budget
 kerf guard status                                         # what applies here, and how much is used
 kerf guard status --check                                 # same, exit 2 when a limit is reached (for scripts)
 kerf guard allow                                          # let tool calls through for 30 minutes
+kerf guard limits --ignore-repo-rules                     # ignore this repository's .kerf.json (only you)
 ```
+
+A repository can add team limits and model rules in a `.kerf.json` file; see [repo rules](limits.md#repo-rules-kerfjson). Claude cannot run the commands that lift or loosen limits; see [limits](limits.md#agents-cannot-lift-their-own-limits-through-kerf).
 
 `kerf guard --max` exits with the command's own code under the limit, `3` when kerf stopped it (or a limit was already reached), and `125` when the command could not start.
 
@@ -90,6 +93,7 @@ AI cost per branch or pull request, for CI. See [CI](ci.md).
 ```bash
 kerf ci report --format markdown     # cost for the current branch
 kerf ci gate --max 20                # exit 1 if the branch cost more than $20
+kerf ci gate                         # use the branch limits and model rules in .kerf.json
 ```
 
 ## `kerf doctor`

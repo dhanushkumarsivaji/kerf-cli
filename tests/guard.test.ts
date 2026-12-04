@@ -148,8 +148,9 @@ describe("limits enforced by the PreToolUse hook", () => {
     const out = runHook("pre-tool-use", input(sb, "mine"), { ...env, deps: guardDeps(sb) });
     const reason = (out.json!.hookSpecificOutput as Record<string, string>).permissionDecisionReason;
     expect(reason).toMatch(/\$6\.00 of \$5\.00 session limit/);
-    expect(reason).toMatch(/kerf guard limits --session/);
-    expect(reason).toMatch(/kerf guard allow/);
+    // Claude is not told how to lift its own limit; the user message says how.
+    expect(reason).not.toMatch(/kerf guard/);
+    expect(out.json!.systemMessage).toMatch(/kerf guard limits --session <usd>.*kerf guard allow/);
   });
 
   it("session limit includes sub-agent transcripts", () => {

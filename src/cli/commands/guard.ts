@@ -7,6 +7,7 @@ import {
   describeLimit,
   evaluateGuard,
   formatUsd,
+  limitOriginNote,
   projectSpend,
   type BudgetPeriod,
   type GuardConfig,
@@ -14,6 +15,7 @@ import {
 } from "../../guard/limits.js";
 import { DEFAULT_OVERRIDE_MINUTES, clearOverride, setOverride } from "../../guard/override.js";
 import { EXIT_CANNOT_START, runGuarded } from "../../guard/runner.js";
+import { RULES_FILE, findRulesFile, ignoredEntry, summarizeRules } from "../../guard/repoRules.js";
 
 /** Exit code of `kerf guard status --check` (and the old `kerf budget check`) when a limit is reached. */
 export const EXIT_OVER_LIMIT = 2;
@@ -85,12 +87,39 @@ export function projectBudgetStatus(dir: string): ReturnType<BudgetManager["chec
   }
 }
 
-function printLimitLines(result: GuardResult): void {
+export function printLimitLines(result: GuardResult): void {
   for (const l of result.limits) {
-    const line = `  ${l.over ? "OVER" : "ok  "}  ${describeLimit(l)}`;
+    const line = `  ${l.over ? "OVER" : "ok  "}  ${describeLimit(l)}${limitOriginNote(l)}`;
     console.log(l.over ? chalk.red(line) : l.percent >= result.warnAtPercent ? chalk.yellow(line) : line);
   }
-  if (result.override) console.log(chalk.yellow(`  Override active until ${new Date(result.override.until).toLocaleTimeString()}`));
+  for (const line of repoLines(result)) console.log(line);
+}
+
+/** Lines about the repo rules file and the `kerf guard allow` override, for guard status and status. */
+export function repoLines(result: GuardResult): string[] {
+  const out: string[] = [];
+  const r = result.repo;
+  if (r) {
+    if (r.ignored) {
+      out.push(chalk.yellow(`  Repo rules: ${r.path} IGNORED by you since ${r.ignored.since.slice(0, 10)}. Undo: kerf guard limits --use-repo-rules`));
+    } else if (r.rules.invalid) {
+      out.push(chalk.yellow(`  Repo rules: ${r.path} is not valid: no repo rules applied (details: kerf doctor)`));
+    } else {
+      const problems = r.rules.problems.length > 0 ? chalk.yellow(` (${r.rules.problems.length} problem(s): kerf doctor)`) : "";
+      out.push(`  Repo rules: ${r.path} (version ${r.rules.version}): ${summarizeRules(r.rules)}${problems}`);
+      if (r.modelRule) {
+        out.push(`  Model rule on ${r.branch ?? "this branch (detached HEAD)"}: ${r.modelRule.model} → ${r.modelRule.rule.action} (model "${r.modelRule.rule.model}")`);
+      }
+    }
+  }
+  if (result.override) {
+    out.push(
+      chalk.yellow(
+        `  Override active until ${new Date(result.override.until).toLocaleTimeString()}: limits${r && !r.ignored ? `, ${RULES_FILE} limits and model blocks` : ""} are lifted (run limits are not). End it: kerf guard allow --clear`,
+      ),
+    );
+  }
+  return out;
 }
 
 /**
@@ -158,6 +187,8 @@ export function registerGuardCommand(program: Command): void {
     .option("--clear <which>", "Remove a limit: session, daily, project or all")
     .option("--soft-landing <on|off>", "At the warning level, ask Claude to wrap up (off by default)")
     .option("--runaway <off|warn|block>", "Detect runaway sessions: cost spikes, repeated tool calls, cache collapse (off by default)")
+    .option("--ignore-repo-rules", "Ignore this repository's .kerf.json on this machine (only you; undo with --use-repo-rules)")
+    .option("--use-repo-rules", "Apply this repository's .kerf.json again")
     .option("--json", "Machine-readable JSON output")
     .action(
       (opts: {
@@ -170,6 +201,8 @@ export function registerGuardCommand(program: Command): void {
         clear?: string;
         softLanding?: string;
         runaway?: string;
+        ignoreRepoRules?: boolean;
+        useRepoRules?: boolean;
         json?: boolean;
       }) => {
         const dir = opts.dir ?? process.cwd();
@@ -201,10 +234,29 @@ export function registerGuardCommand(program: Command): void {
           process.exitCode = 1;
           return;
         }
+        let rulesMessage: string | null = null;
+        if (opts.ignoreRepoRules || opts.useRepoRules) {
+          const rulesPath = findRulesFile(dir);
+          if (!rulesPath) {
+            console.error(chalk.red(`kerf guard limits: no ${RULES_FILE} found in ${dir} or the folders above it (up to the git root).`));
+            process.exitCode = 1;
+            return;
+          }
+          const others = (g.ignoreRepoRules ?? []).filter((e) => e !== ignoredEntry(g.ignoreRepoRules, rulesPath));
+          if (opts.ignoreRepoRules) {
+            g.ignoreRepoRules = [...others, { path: rulesPath, since: new Date().toISOString() }];
+            rulesMessage = `Ignoring ${rulesPath} on this machine. Undo: kerf guard limits --use-repo-rules`;
+          } else {
+            g.ignoreRepoRules = others;
+            rulesMessage = `Applying ${rulesPath} again.`;
+          }
+        }
         if (opts.clear === "session" || opts.clear === "all") delete g.sessionMaxUsd;
         if (opts.clear === "daily" || opts.clear === "all") delete g.globalDailyMaxUsd;
         const projectCleared = opts.clear === "project" || opts.clear === "all" ? removeProjectBudget(dir) : false;
-        const changed = Boolean(opts.session || opts.daily || opts.warn || opts.softLanding || opts.runaway || (opts.clear && opts.clear !== "project"));
+        const changed = Boolean(
+          opts.session || opts.daily || opts.warn || opts.softLanding || opts.runaway || opts.ignoreRepoRules || opts.useRepoRules || (opts.clear && opts.clear !== "project"),
+        );
         if (changed) saveConfigFile({ ...file, guard: g });
 
         const project = projectBudgetStatus(dir);
@@ -214,6 +266,7 @@ export function registerGuardCommand(program: Command): void {
         }
         if (projectMessage) console.log(chalk.green(`  ${projectMessage}`));
         if (projectCleared) console.log(chalk.green(`  Project budget removed for ${dir}`));
+        if (rulesMessage) console.log(chalk.green(`  ${rulesMessage}`));
         console.log(chalk.bold.cyan("\n  kerf guard limits\n"));
         console.log(`  Per session:   ${g.sessionMaxUsd !== undefined ? formatUsd(g.sessionMaxUsd) : chalk.dim("not set")}`);
         console.log(`  Daily cap:     ${g.globalDailyMaxUsd !== undefined ? formatUsd(g.globalDailyMaxUsd) + " (all projects)" : chalk.dim("not set")}`);
@@ -275,6 +328,7 @@ export function registerGuardCommand(program: Command): void {
       }
       if (result.limits.length === 0) {
         console.log("  No limits apply here. Set one with kerf guard limits --project <usd> or --daily <usd>.");
+        for (const line of repoLines(result)) console.log(line);
         return;
       }
       printLimitLines(result);

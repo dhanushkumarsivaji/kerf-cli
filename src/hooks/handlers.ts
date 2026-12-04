@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { KERF_HOOK_LOG } from "../core/paths.js";
-import { describeLimit, evaluateGuard, type GuardDeps, type GuardResult, type LimitStatus } from "../guard/limits.js";
+import { describeLimit, evaluateGuard, formatUsd, type GuardDeps, type GuardResult, type LimitStatus } from "../guard/limits.js";
+import { RULES_FILE, describeModelRule, loosensKerfLimits } from "../guard/repoRules.js";
 import { SpendIndex } from "../guard/spendIndex.js";
 import { SessionState, detectRunaway, toolSignature } from "../guard/runaway.js";
 import { renderStatusline } from "./statusline.js";
@@ -60,13 +61,41 @@ function projectPathFor(input: HookInput, env: HookEnv): string {
   return env.projectDir ?? process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd();
 }
 
-function blockReason(l: LimitStatus): string {
-  const allow = l.scope === "run" ? "" : " or allow it for 30 minutes (kerf guard allow)";
+/**
+ * What Claude reads when a limit is reached. It names the source of the limit
+ * but no commands that lift it: those are only in the message for the user
+ * (userBlockMessage), so the agent is not taught how to override its own limit.
+ */
+export function blockReason(l: LimitStatus): string {
+  const source = l.origin === "repo rules" ? ` Source: repo rules file ${RULES_FILE} (${l.rule}).` : "";
+  return `kerf: spending limit reached: ${describeLimit(l)}.${source} Stop using tools, summarise where you got to, and tell the user.`;
+}
+
+/** What the user sees when a limit blocks a tool call, with the commands that lift it. */
+export function userBlockMessage(l: LimitStatus): string {
+  const from =
+    l.origin === "repo rules"
+      ? `, from ${RULES_FILE}${l.personalLimit !== undefined ? ` (stricter than your ${formatUsd(l.personalLimit)})` : ""}`
+      : "";
+  const fix =
+    l.scope === "run"
+      ? `Raise it with \`${l.raise}\`.`
+      : l.origin === "repo rules"
+        ? "Allow 30 minutes: kerf guard allow."
+        : `Raise it with \`${l.raise}\`, or allow 30 minutes: kerf guard allow.`;
+  return `kerf blocked a tool call: ${describeLimit(l)}${from}. ${fix}`;
+}
+
+/** Text Claude reads when it tries to run a kerf command that lifts or loosens limits. */
+export function selfOverrideReason(what: string): string {
   return (
-    `kerf: spending limit reached: ${describeLimit(l)}. ` +
-    `Stop using tools, summarise where you got to, and tell the user. ` +
-    `To continue, the user can raise the limit (${l.raise})${allow}.`
+    `kerf: this command would lift or loosen spending limits (${what}). Only the user can do that, in their own terminal, ` +
+    "so it was not run. Tell the user what you need and why; do not try other ways to change kerf's limits or settings."
   );
+}
+
+export function selfOverrideUserMessage(what: string): string {
+  return `kerf stopped Claude from running \`${what}\`, which lifts or loosens spending limits. If you want it, run it yourself in your terminal.`;
 }
 
 export function evaluateForHook(input: HookInput, env: HookEnv = {}): GuardResult {
@@ -96,21 +125,39 @@ function softLandingContext(l: LimitStatus): string {
 }
 
 export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutput {
+  // An agent may not lift or loosen its own limits through kerf's commands. Always checked,
+  // even under every limit and while `kerf guard allow` is active.
+  const command = (input.tool_input as { command?: unknown } | undefined)?.command;
+  const loosening = typeof command === "string" ? loosensKerfLimits(command) : null;
+  if (loosening) return deny(selfOverrideReason(loosening), selfOverrideUserMessage(loosening));
+
   const index = env.deps?.index ?? new SpendIndex();
   const result = evaluateForHook(input, { ...env, deps: { ...env.deps, index } });
 
-  // `kerf guard allow` lifts session/project/daily limits, never a `kerf guard --max` run limit.
+  // `kerf guard allow` lifts session/project/daily/repo limits and model blocks, never a `kerf guard --max` run limit.
   const over = result.limits.filter((l) => l.over && (!result.override || l.scope === "run"));
   if (over.length > 0) {
     const worst = over.reduce((w, l) => (l.percent > w.percent ? l : w));
-    return deny(blockReason(worst), `kerf blocked a tool call: ${describeLimit(worst)}. Raise it with \`${worst.raise}\`.`);
+    return deny(blockReason(worst), userBlockMessage(worst));
+  }
+
+  // Repo model rules (.kerf.json): block denies, warn tells the user once per session.
+  const mr = result.repo?.modelRule;
+  const branchName = result.repo?.branch ?? "this branch (detached HEAD)";
+  if (mr && mr.rule.action === "block" && !result.override) {
+    return deny(
+      `kerf: model ${mr.model} is blocked on branch ${branchName}. Source: repo rules file ${RULES_FILE} (${describeModelRule(mr.rule)}). ` +
+        "Stop using tools and tell the user. The user can switch to another model with /model.",
+      `kerf blocked a tool call: ${RULES_FILE} blocks ${mr.model} on ${branchName}. Switch with /model, or allow 30 minutes: kerf guard allow.`,
+    );
   }
 
   // Once per session: tell the user when this session saves no transcript.
   const transcriptNotice = noTranscriptNotice(input, env);
 
   const { softLanding, runaway } = result.config;
-  if (!softLanding && !runaway?.enabled) {
+  const warnRule = mr && mr.rule.action === "warn" ? mr : null;
+  if (!softLanding && !runaway?.enabled && !warnRule) {
     return transcriptNotice ? { json: { systemMessage: transcriptNotice }, exitCode: 0 } : { json: null, exitCode: 0 };
   }
 
@@ -118,6 +165,12 @@ export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutpu
   const state = new SessionState(env.sessionStatePath);
   const context: string[] = [];
   const notices: string[] = [];
+
+  if (warnRule && state.firstTime(sid, `model-warn:${warnRule.model}:${describeModelRule(warnRule.rule)}`)) {
+    notices.push(
+      `kerf: ${RULES_FILE} asks not to use ${warnRule.model} on ${branchName} (${describeModelRule(warnRule.rule)}). Switch with /model if you can.`,
+    );
+  }
 
   // Soft landing (off by default): tell the model to wrap up at the warning level and again at 95%.
   if (softLanding) {
@@ -142,7 +195,7 @@ export function handlePreToolUse(input: HookInput, env: HookEnv = {}): HookOutpu
       const what = findings.map((f) => f.message).join("; ");
       return deny(
         `kerf: this session looks stuck in a loop (${what}). Stop, explain to the user what you were trying ` +
-          `and why it is not working, and ask how to proceed. The user can run \`kerf guard allow\` to continue.`,
+          `and why it is not working, and ask how to proceed.`,
         `kerf blocked a tool call: possible runaway (${what}). Continue with \`kerf guard allow\`.`,
       );
     }
@@ -191,12 +244,17 @@ export function handleStop(input: HookInput, env: HookEnv = {}): HookOutput {
     const note =
       result.override && w.scope !== "run" ? ` (override active until ${result.override.until.slice(11, 16)} UTC)` : "";
     return {
-      json: { systemMessage: `kerf: over your limit: ${describeLimit(w)}${note}. Raise it with \`${w.raise}\`.` },
+      json: {
+        systemMessage:
+          w.origin === "repo rules"
+            ? `kerf: over a limit from ${RULES_FILE}: ${describeLimit(w)}${note}. Allow 30 minutes: kerf guard allow.`
+            : `kerf: over your limit: ${describeLimit(w)}${note}. Raise it with \`${w.raise}\`.`,
+      },
       exitCode: 0,
     };
   }
   if (w.percent >= result.warnAtPercent) {
-    return { json: { systemMessage: `kerf: ${describeLimit(w)} used.` }, exitCode: 0 };
+    return { json: { systemMessage: `kerf: ${describeLimit(w)} used${w.origin === "repo rules" ? ` (from ${RULES_FILE})` : ""}.` }, exitCode: 0 };
   }
   return { json: null, exitCode: 0 };
 }

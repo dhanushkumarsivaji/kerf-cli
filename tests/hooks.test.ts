@@ -44,8 +44,8 @@ describe("PreToolUse hook (docs: code.claude.com/docs/en/hooks)", () => {
     expect(hso.hookEventName).toBe("PreToolUse");
     expect(hso.permissionDecision).toBe("deny");
     expect(hso.permissionDecisionReason).toMatch(/\$6\.00 of \$5\.00 daily project budget \(120%, price table\)/);
-    expect(hso.permissionDecisionReason).toMatch(/kerf guard limits --project <usd>/);
-    expect(out.json!.systemMessage).toMatch(/kerf blocked a tool call/);
+    expect(hso.permissionDecisionReason).not.toMatch(/kerf guard|kerf init/); // no override commands for Claude
+    expect(out.json!.systemMessage).toMatch(/kerf blocked a tool call: .*Raise it with `kerf guard limits --project <usd> --period daily`, or allow 30 minutes: kerf guard allow./);
   });
 
   it("sees a budget change right away (budget cache is invalidated)", () => {
@@ -270,8 +270,20 @@ describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
     const projDir = join(home, ".claude", "projects", sb.projectPath.replace(/[^a-zA-Z0-9]/g, "-"));
     mkdirSync(projDir, { recursive: true });
     const transcript = join(projDir, "s1.jsonl");
+    // Repo rules on: a git checkout on a feature branch with a branch cap and a model
+    // rule, so every call also reads .kerf.json, .git/HEAD and the per-branch spend.
+    mkdirSync(join(sb.projectPath, ".git"), { recursive: true });
+    writeFileSync(join(sb.projectPath, ".git", "HEAD"), "ref: refs/heads/feature/bench\n");
+    writeFileSync(
+      join(sb.projectPath, ".kerf.json"),
+      JSON.stringify({
+        version: 1,
+        limits: { sessionUsd: 1_000_000, dailyUsd: 1_000_000, branches: [{ pattern: "feature/*", maxUsd: 1_000_000 }] },
+        models: [{ model: "claude-fable-*", branches: "*", action: "block" }],
+      }),
+    );
     let text = "";
-    for (let i = 0; i < 2000; i++) text += assistantLine(`m${i}`, { inputTokens: 1000 });
+    for (let i = 0; i < 2000; i++) text += assistantLine(`m${i}`, { inputTokens: 1000, gitBranch: "feature/bench" });
     writeFileSync(transcript, text);
     const input = JSON.stringify({ session_id: "s1", transcript_path: transcript, cwd: sb.projectPath });
 

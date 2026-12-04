@@ -28,7 +28,8 @@ import type { ParsedMessage, RawJsonlMessage } from "../types/jsonl.js";
  * a double count.
  */
 
-const STATE_VERSION = 1;
+// 2: per-branch spend (FileSpend.branches). Older indexes are rebuilt once.
+const STATE_VERSION = 2;
 /** Message ids remembered per file to merge streaming chunks of one message. */
 const RECENT_IDS = 200;
 /** Drop file entries with no spend newer than this many days. */
@@ -48,6 +49,8 @@ export interface FileSpend {
   lastModel?: string;
   /** The most recent assistant turns (newest last), for runaway checks. */
   lastTurns?: TurnStat[];
+  /** Cost per git branch (as Claude Code recorded it on each message) per local date. */
+  branches?: Record<string, Record<string, number>>;
 }
 
 /** Compact per-turn stats: cost (USD) and input/cache-read/cache-write tokens. */
@@ -210,6 +213,21 @@ export class SpendIndex {
     const day = dayjs(timestamp).format("YYYY-MM-DD");
     entry.days[day] = (entry.days[day] ?? 0) + delta;
     entry.total += delta;
+    const branch = typeof raw.gitBranch === "string" && raw.gitBranch !== "" ? raw.gitBranch : null;
+    if (branch) {
+      entry.branches ??= {};
+      const perDay = (entry.branches[branch] ??= {});
+      perDay[day] = (perDay[day] ?? 0) + delta;
+    }
+  }
+
+  /** Spend on one git branch across files since a local date (inclusive), or all recorded time. */
+  branchSum(files: Iterable<FileSpend>, branch: string, sinceDay?: string): number {
+    let total = 0;
+    for (const f of files) {
+      for (const [day, cost] of Object.entries(f.branches?.[branch] ?? {})) if (!sinceDay || day >= sinceDay) total += cost;
+    }
+    return total;
   }
 
   /** Sum spend across files since a local date (inclusive), or all-time. */

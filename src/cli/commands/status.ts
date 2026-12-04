@@ -9,6 +9,7 @@ import { formatCost, formatTokens } from "../../core/costCalculator.js";
 import { forecastSpend } from "../../core/forecaster.js";
 import { describeLimit, evaluateGuard, type GuardResult } from "../../guard/limits.js";
 import { exitCli } from "../exit.js";
+import { printLimitLines, repoLines } from "./guard.js";
 import { formatDuration, indent, parseModels, relativeTime, renderTable, shortModel, shortTool } from "../format.js";
 
 /**
@@ -188,12 +189,10 @@ function showOverview(db: Database.Database, period: Period, opts: StatusOptions
   }
 
   console.log(chalk.bold("\n  Limits"));
-  if (guard.limits.length === 0) console.log(chalk.dim("  None set. Add one with kerf guard limits --daily <usd> (or --project, --session)."));
-  for (const l of guard.limits) {
-    const line = `  ${l.over ? "OVER" : "ok  "}  ${describeLimit(l)}`;
-    console.log(l.over ? chalk.red(line) : l.percent >= guard.warnAtPercent ? chalk.yellow(line) : line);
-  }
-  if (guard.override) console.log(chalk.yellow(`  Override active until ${new Date(guard.override.until).toLocaleTimeString()}`));
+  if (guard.limits.length === 0) {
+    console.log(chalk.dim("  None set. Add one with kerf guard limits --daily <usd> (or --project, --session)."));
+    for (const line of repoLines(guard)) console.log(line);
+  } else printLimitLines(guard);
 
   if (recent.length > 0) {
     console.log(chalk.bold("\n  Recent sessions"));

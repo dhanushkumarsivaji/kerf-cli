@@ -15,6 +15,19 @@ import { SpendIndex, listJsonl, sessionFiles } from "./spendIndex.js";
 import { RUN_ENV, loadRun, runSpend } from "./run.js";
 import { activeOverride, type Override } from "./override.js";
 import {
+  RULES_FILE,
+  branchRulesFor,
+  currentBranch,
+  describeBranchRule,
+  findRulesFile,
+  ignoredEntry,
+  modelRuleFor,
+  readRules,
+  type IgnoredRules,
+  type ModelRule,
+  type RepoRules,
+} from "./repoRules.js";
+import {
   MIXED_SOURCE,
   NATIVE_SOURCE,
   TABLE_SOURCE,
@@ -27,7 +40,7 @@ import {
 dayjs.extend(isoWeek);
 
 export type BudgetPeriod = "daily" | "weekly" | "monthly";
-export type LimitScope = "project" | "session" | "global-daily" | "run";
+export type LimitScope = "project" | "session" | "global-daily" | "run" | "repo-daily" | "branch";
 
 export interface LimitStatus {
   scope: LimitScope;
@@ -44,6 +57,14 @@ export interface LimitStatus {
   /** Session limit only: both figures, when both are known. `spent` is the larger. */
   nativeUsd?: number;
   tableUsd?: number;
+  /** Set when the limit comes from the repo rules file (.kerf.json). */
+  origin?: "repo rules";
+  /** Absolute path of that rules file. */
+  rulesFile?: string;
+  /** The rule, as named in messages, e.g. branches "feature/*". */
+  rule?: string;
+  /** The user's own, looser limit for the same scope, if any. */
+  personalLimit?: number;
 }
 
 export interface GuardConfig {
@@ -57,6 +78,8 @@ export interface GuardConfig {
   softLanding?: boolean;
   /** Runaway detection settings (Task 4). */
   runaway?: { enabled?: boolean; action?: "warn" | "block" };
+  /** Repo rules files this user chose to ignore on this machine. */
+  ignoreRepoRules?: IgnoredRules[];
 }
 
 export interface GuardContext {
@@ -80,6 +103,21 @@ export interface GuardResult {
   config: GuardConfig;
   /** Active `kerf guard allow` override (never lifts a run limit). */
   override: Override | null;
+  /** The repo rules file that applies here, if any. */
+  repo: RepoContext | null;
+}
+
+export interface RepoContext {
+  /** Absolute path of the .kerf.json found for this project. */
+  path: string;
+  /** Parsed rules (also when ignored, for display). */
+  rules: RepoRules;
+  /** Set when the user ignores this file (kerf guard limits --ignore-repo-rules). */
+  ignored: IgnoredRules | null;
+  /** The checked-out branch, or null (detached HEAD, no repository). */
+  branch: string | null;
+  /** The model rule that applies to the session's current model on this branch. */
+  modelRule: { model: string; rule: ModelRule } | null;
 }
 
 export const DEFAULT_WARN_PERCENT = 80;
@@ -241,6 +279,8 @@ export interface GuardDeps {
   crossCheckPath?: string;
   /** Sessions with no transcript (default ~/.kerf/no-transcript.json). */
   noTranscriptPath?: string;
+  /** Repo rules file to use (tests); default: the nearest .kerf.json. null: none. */
+  rulesPath?: string | null;
 }
 
 /**
@@ -298,13 +338,49 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
     );
   }
 
-  if (config.sessionMaxUsd !== undefined && ctx.transcriptPath) {
+  const repo = repoContext(ctx, index, deps, config);
+  const active = repo && !repo.ignored && !repo.rules.invalid ? repo.rules : null;
+
+  const repoSession = active?.sessionUsd;
+  const personalSession = config.sessionMaxUsd;
+  if ((personalSession !== undefined || repoSession !== undefined) && ctx.transcriptPath) {
     const s = sessionSpend(ctx, index, deps.nativeDir);
+    const fromRepo = repoSession !== undefined && (personalSession === undefined || repoSession < personalSession);
+    const limit = fromRepo ? repoSession! : personalSession!;
     limits.push({
-      ...status("session", "session limit", config.sessionMaxUsd, s.spent, "kerf guard limits --session <usd>", s.source),
+      ...status("session", "session limit", limit, s.spent, fromRepo ? repoRaise() : "kerf guard limits --session <usd>", s.source),
       nativeUsd: s.nativeUsd,
       tableUsd: s.tableUsd,
+      ...(fromRepo ? { origin: "repo rules" as const, rulesFile: repo!.path, rule: "limits.sessionUsd", personalLimit: personalSession } : {}),
     });
+  }
+
+  // Repo rules: a daily limit for this repository, and caps per branch.
+  if (active) {
+    const dir = ctx.transcriptPath ? dirname(ctx.transcriptPath) : projectTranscriptDir(ctx.projectPath, projectsDir);
+    const files = dir ? listJsonl(dir).map((f) => index.update(f)) : [];
+    if (active.dailyUsd !== undefined) {
+      const today = now.format("YYYY-MM-DD");
+      const extra = nativeOnlySpend({ sinceDay: today, transcriptDir: dir, projectPath: ctx.projectPath }, deps.nativeDir);
+      limits.push({
+        ...status("repo-daily", "daily limit for this repository", active.dailyUsd, index.sum(files, today) + extra, repoRaise(), extra > 0 ? MIXED_SOURCE : TABLE_SOURCE),
+        origin: "repo rules",
+        rulesFile: repo!.path,
+        rule: "limits.dailyUsd",
+      });
+    }
+    if (repo!.branch) {
+      for (const b of branchRulesFor(active, repo!.branch)) {
+        const since = b.period === "total" ? undefined : periodStartDay(b.period, now);
+        const label = `${b.period === "total" ? "" : `${b.period} `}branch limit for ${repo!.branch}`;
+        limits.push({
+          ...status("branch", label, b.maxUsd, index.branchSum(files, repo!.branch, since), repoRaise()),
+          origin: "repo rules",
+          rulesFile: repo!.path,
+          rule: describeBranchRule(b),
+        });
+      }
+    }
   }
 
   if (config.globalDailyMaxUsd !== undefined) {
@@ -332,7 +408,39 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
     warnAtPercent: config.warnAtPercent ?? DEFAULT_WARN_PERCENT,
     config,
     override: activeOverride(ctx.sessionId, deps.overridePath),
+    repo,
   };
+}
+
+function repoRaise(): string {
+  return `edit ${RULES_FILE} in the repository, or ignore it on this machine: kerf guard limits --ignore-repo-rules`;
+}
+
+/**
+ * Find and read the repo rules file for this project (src/guard/repoRules.ts),
+ * the current branch, and the model rule for the session's current model.
+ */
+function repoContext(ctx: GuardContext, index: SpendIndex, deps: GuardDeps, config: GuardConfig): RepoContext | null {
+  const path = deps.rulesPath !== undefined ? deps.rulesPath : findRulesFile(ctx.projectPath);
+  if (!path) return null;
+  const rules = readRules(path);
+  if (!rules) return null;
+  const branch = currentBranch(ctx.projectPath);
+  const ignored = ignoredEntry(config.ignoreRepoRules, path);
+  let modelRule: RepoContext["modelRule"] = null;
+  if (!ignored && !rules.invalid && rules.models.length > 0) {
+    const native = ctx.native !== undefined ? ctx.native : readNativeCost(ctx.sessionId, ctx.transcriptPath, deps.nativeDir);
+    const model = native?.model ?? (ctx.transcriptPath ? index.update(ctx.transcriptPath).lastModel : undefined);
+    const rule = model ? modelRuleFor(rules, model, branch) : null;
+    if (model && rule) modelRule = { model, rule };
+  }
+  return { path, rules, ignored, branch, modelRule };
+}
+
+/** Where a limit comes from, for one-line displays: "", " · .kerf.json" or " · .kerf.json (stricter than your $20.00)". */
+export function limitOriginNote(l: LimitStatus): string {
+  if (l.origin !== "repo rules") return "";
+  return ` · ${RULES_FILE}${l.personalLimit !== undefined ? ` (stricter than your ${formatUsd(l.personalLimit)})` : ""}`;
 }
 
 export function formatUsd(n: number): string {

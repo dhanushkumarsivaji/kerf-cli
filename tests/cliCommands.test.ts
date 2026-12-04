@@ -314,3 +314,66 @@ describe("report: where the money went", () => {
     expect(h.kerf(["report", "--period", "decade"]).status).toBe(1);
   });
 });
+
+describe("repo rules (.kerf.json) from the command line", () => {
+  function withRules(h: Home, rules: unknown, branch = "feature/login"): string {
+    mkdirSync(join(h.project, ".git"), { recursive: true });
+    writeFileSync(join(h.project, ".git", "HEAD"), `ref: refs/heads/${branch}\n`);
+    const path = join(h.project, ".kerf.json");
+    writeFileSync(path, JSON.stringify(rules));
+    return path;
+  }
+
+  it("guard status shows the rules file; ignore and use again, only on this machine", () => {
+    const h = makeHome();
+    const path = withRules(h, { version: 1, limits: { branches: [{ pattern: "feature/*", maxUsd: 25 }] } });
+    writeFileSync(join(h.transcriptDir, "s1.jsonl"), assistantLine("m1", { gitBranch: "feature/login" }));
+    const shown = h.kerf(["guard", "status"]).stdout;
+    expect(shown).toMatch(/ok {4}\$3\.00 of \$25\.00 branch limit for feature\/login \(12%, price table\) · \.kerf\.json/);
+    expect(shown).toContain(`Repo rules: ${path} (version 1): 1 branch limit`);
+    const ignore = h.kerf(["guard", "limits", "--ignore-repo-rules"]);
+    expect(ignore.stdout).toContain(`Ignoring ${path} on this machine. Undo: kerf guard limits --use-repo-rules`);
+    const ignored = h.kerf(["guard", "status"]).stdout;
+    expect(ignored).toMatch(/Repo rules: .*\.kerf\.json IGNORED by you since \d{4}-\d{2}-\d{2}\. Undo: kerf guard limits --use-repo-rules/);
+    expect(ignored).not.toMatch(/branch limit/);
+    expect(h.kerf(["guard", "limits", "--use-repo-rules"]).stdout).toContain(`Applying ${path} again.`);
+    expect(h.kerf(["guard", "status"]).stdout).toMatch(/branch limit for feature\/login/);
+  });
+
+  it("--ignore-repo-rules without a rules file says so", () => {
+    const h = makeHome();
+    const r = h.kerf(["guard", "limits", "--ignore-repo-rules"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/no \.kerf\.json found in .* or the folders above it \(up to the git root\)/);
+  });
+
+  it("ci gate: --max is optional with a branch rule; caps and blocked models fail, warned models print", () => {
+    const h = makeHome();
+    withRules(h, {
+      version: 1,
+      limits: { branches: [{ pattern: "feature/*", maxUsd: 5 }] },
+      models: [
+        { model: "claude-fable-*", branches: "*", action: "block" },
+        { model: "claude-sonnet-*", branches: "feature/*", action: "warn" },
+      ],
+    });
+    writeFileSync(
+      join(h.transcriptDir, "s1.jsonl"),
+      assistantLine("m1", { gitBranch: "feature/login" }) +
+        assistantLine("m2", { gitBranch: "feature/login" }) +
+        assistantLine("m3", { gitBranch: "feature/login", model: "claude-fable-5-2", inputTokens: 1 }),
+    );
+    const r = h.kerf(["ci", "gate", "--branch", "feature/login", "--any-project"]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/✗ AI cost for branch 'feature\/login' is \$6\.00, over the \$5\.00 limit from \.kerf\.json \(branches "feature\/\*"\)\./);
+    expect(r.stderr).toMatch(/✗ feature\/login used claude-fable-5-2, which \.kerf\.json blocks on this branch\./);
+    expect(r.stdout).toMatch(/! feature\/login used claude-sonnet-4-6; \.kerf\.json asks not to \(warn\)\./);
+  });
+
+  it("ci gate with no --max and no branch rule explains what is missing", () => {
+    const h = makeHome();
+    const r = h.kerf(["ci", "gate", "--branch", "feature/login", "--any-project"]);
+    expect(r.status).toBe(2);
+    expect(r.stderr).toMatch(/--max <usd> is required, unless \.kerf\.json has a branch limit for this branch/);
+  });
+});

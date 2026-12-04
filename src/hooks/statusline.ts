@@ -35,6 +35,8 @@ const SHORT: Record<LimitStatus["scope"], string> = {
   session: "session",
   "global-daily": "today",
   run: "run",
+  "repo-daily": "repo today",
+  branch: "branch",
 };
 
 const COLORS = { green: "\x1b[32m", yellow: "\x1b[33m", red: "\x1b[31m", reset: "\x1b[0m" };
@@ -64,7 +66,7 @@ export function renderStatusline(
   const w = result.worst;
   if (w) {
     const color = w.over ? "red" : w.percent >= result.warnAtPercent ? "yellow" : "green";
-    const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%) · ${w.source}`;
+    const text = `kerf ${formatUsd(w.spent)} / ${formatUsd(w.limit)} ${SHORT[w.scope]} (${w.percent.toFixed(0)}%) · ${w.source}${w.origin === "repo rules" ? " · .kerf.json" : ""}`;
     return paint(text, color) + (w.over && result.override ? " override on" : "") + warn;
   }
   if (input.transcript_path) {
