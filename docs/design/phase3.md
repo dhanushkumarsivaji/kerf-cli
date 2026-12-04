@@ -6,7 +6,10 @@ Notes for the owner to decide on, one item at a time. Each feature fits inside t
 
 Built in 4.0: team limits (session, day, per branch with an optional period) and model rules (`warn` / `block`), stricter-only, data-only, versioned, enforced by the PreToolUse hook, `kerf ci gate` and the status line, validated by `kerf doctor`, ignorable per user (`kerf guard limits --ignore-repo-rules`). See [limits](../limits.md#repo-rules-kerfjson). Built with it: agents can no longer lift their own limits through kerf's commands (the hook denies them, and Claude's block text no longer contains them).
 
-## 2. Cost per sub-agent
+## 2. Cost per sub-agent: built
+
+Built in 4.0: `kerf report --by agent` and the sub-agent share in `kerf status <id>`; the type is read from `agentType` in the sub-agent metadata, else `unknown type`. Built with it: the sync fix and migration 6 (sub-agent transcripts had been imported as sessions of their own). Original notes:
+
 
 **Goal:** show which sub-agent spent what in a long session.
 **Known now:** Claude Code writes each sub-agent to `<project>/<session>/subagents/agent-*.jsonl` with an `agent-*.meta.json` beside it (seen on real sessions), and kerf already counts those files for the session limit and the cross-check. OpenTelemetry tags sub-agent requests with `agent.name`.

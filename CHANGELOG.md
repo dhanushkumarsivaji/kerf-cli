@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Added: cost per sub-agent
+- `kerf report --by agent`: the main session versus each sub-agent type, with the number of sub-agent runs. `kerf status <id>` adds a "Sub-agents: $X of $Y (N%) in K runs" line and a table per type; `--json` includes `subagents`.
+- The type comes from the `agentType` field of Claude Code's sub-agent metadata (`agent-*.meta.json`). It is not documented, so kerf reads only that field, cleans it, and labels runs `unknown type` when it is missing or unusable. Native-only sessions cannot be split and show as `(native, not split)`.
+
+### Fixed: sub-agent transcripts were imported as sessions of their own
+- `kerf sync` used to import each `<session>/subagents/agent-*.jsonl` as a separate session in a made-up project called "subagents". It now attributes those messages to the parent session and the real project, with `agent_id` and `agent_type` (migration 6).
+- Migration 6 fixes rows imported the old way in place, from the recorded file path alone, so it works even after Claude Code has deleted the transcripts: parent session, the parent's recorded project, agent id, and the type from the metadata if it still exists (else `unknown type`). Costs are not changed, so every total stays the same. Session and daily summaries are recomputed. Before changing rows, kerf copies the database to `~/.kerf/kerf.db.pre-v6-<time>.bak`.
+
 ### Added: repo rules (`.kerf.json`)
 - A repository can carry team limits (`sessionUsd`, `dailyUsd`, per-branch caps with an optional `daily`/`weekly`/`monthly` period) and model rules (`warn` or `block` a model pattern on a branch pattern) in a versioned `.kerf.json`. They only ever make limits stricter: each limit is the lower of yours and the repository's, and no key removes or raises one.
 - Data only: numbers, a version and patterns of `A-Z a-z 0-9 . _ / - *` (`*` matches `/` too); no free text, URLs or commands. Unknown keys, invalid rules, newer versions and invalid JSON produce a `kerf doctor` "Repo rules" warning and never loosen anything.

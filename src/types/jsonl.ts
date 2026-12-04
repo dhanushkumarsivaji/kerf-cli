@@ -40,6 +40,10 @@ export interface ParsedMessage {
   totalCostUsd: number | null;
   /** Git branch this message was recorded on, if the tool reports it. */
   gitBranch?: string | null;
+  /** Sub-agent run that produced this message (Claude Code sub-agents); absent for the main session. */
+  agentId?: string | null;
+  /** Sub-agent type, best effort (see src/core/subagents.ts). */
+  agentType?: string | null;
 }
 
 export interface SessionData {

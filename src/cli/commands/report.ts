@@ -21,7 +21,7 @@ import { PERIODS, messageFilter, periodTotals, type Period } from "./status.js";
  * (Claude Code's own figure) are labelled "native".
  */
 
-export const REPORT_DIMENSIONS = ["project", "branch", "model", "day"] as const;
+export const REPORT_DIMENSIONS = ["project", "branch", "model", "day", "agent"] as const;
 export type ReportDimension = (typeof REPORT_DIMENSIONS)[number];
 
 const GROUP_EXPR: Record<ReportDimension, string> = {
@@ -29,6 +29,8 @@ const GROUP_EXPR: Record<ReportDimension, string> = {
   branch: "COALESCE(NULLIF(git_branch, ''), '(no branch)')",
   model: "model",
   day: "date(timestamp)",
+  // Sub-agent type; the main session; or native-only sessions, which have no transcript to split.
+  agent: `CASE WHEN cost_source = 'native' THEN '(native, not split)' WHEN agent_id IS NULL THEN '(main session)' ELSE COALESCE(agent_type, 'unknown type') END`,
 };
 
 export interface ReportGroup {
@@ -37,6 +39,8 @@ export interface ReportGroup {
   share: number;
   sessions: number;
   messages: number;
+  /** Distinct sub-agent runs in the group (0 for the main session). */
+  runs: number;
   /** Part of cost_usd that comes from Claude Code's own figure (sessions with no transcript). */
   native_cost_usd: number;
   /** "price table", "native" or "price table + native". */
@@ -60,9 +64,9 @@ export function buildReport(db: Database.Database, opts: { period: Period; by: R
   const expr = GROUP_EXPR[opts.by];
   const rows = db
     .prepare(
-      `SELECT ${expr} AS key, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(DISTINCT session_id) AS sessions, COUNT(*) AS messages,
+      `SELECT ${expr} AS key, COALESCE(SUM(cost_usd), 0) AS cost_usd, COUNT(DISTINCT session_id) AS sessions, COUNT(*) AS messages, COUNT(DISTINCT agent_id) AS runs,
               COALESCE(SUM(CASE WHEN cost_source = 'native' THEN cost_usd ELSE 0 END), 0) AS native_cost_usd
-       FROM messages WHERE ${where} GROUP BY ${expr} ORDER BY ${opts.by === "day" ? "key DESC" : "cost_usd DESC"}`,
+       FROM messages WHERE ${where} GROUP BY ${expr} ORDER BY ${opts.by === "day" ? "key DESC" : "cost_usd DESC, key ASC"}`,
     )
     .all(...params) as Array<Omit<ReportGroup, "share" | "source">>;
   const groups = rows.map((r) => ({
@@ -90,9 +94,9 @@ function label(by: ReportDimension, key: string): string {
 export function registerReportCommand(program: Command): void {
   program
     .command("report")
-    .description("Where the money went: by project, branch, model or day")
+    .description("Where the money went: by project, branch, model, day or sub-agent")
     .option("--period <period>", "today|week|month|all", "week")
-    .option("--by <dimension>", "project|branch|model|day", "model")
+    .option("--by <dimension>", "project|branch|model|day|agent", "model")
     .option("--project <path>", "Only this project folder")
     .option("--tool <tool>", "Only this tool (claude-code, codex, …)")
     .option("--json", "Machine-readable JSON output")
@@ -127,8 +131,8 @@ export function registerReportCommand(program: Command): void {
       if (opts.csv) {
         console.log(
           toCsv(
-            [by, "cost_usd", "share", "sessions", "messages", "native_cost_usd", "source"],
-            report.groups.map((g) => [g.key, String(g.cost_usd), g.share.toFixed(4), String(g.sessions), String(g.messages), String(g.native_cost_usd), g.source]),
+            [by, "cost_usd", "share", "sessions", "messages", "runs", "native_cost_usd", "source"],
+            report.groups.map((g) => [g.key, String(g.cost_usd), g.share.toFixed(4), String(g.sessions), String(g.messages), String(g.runs), String(g.native_cost_usd), g.source]),
           ),
         );
         return;
@@ -142,14 +146,19 @@ export function registerReportCommand(program: Command): void {
       }
       console.log(`  Total:  ${chalk.green(formatCost(t.cost_usd))}  in ${t.session_count} session(s), ${t.message_count} messages`);
       console.log(`  Cache:  ${(report.cache_hit_rate * 100).toFixed(0)}% of prompt tokens were cache reads (billed far below fresh input)\n`);
+      const agentView = by === "agent";
       const rows = report.groups.map((g) => [
         label(by, g.key),
         formatCost(g.cost_usd),
         `${(g.share * 100).toFixed(0)}%`,
         String(g.sessions),
-        g.source === "price table" ? "" : g.source === "native" ? "native" : `incl. ${formatCost(g.native_cost_usd)} native`,
+        ...(agentView ? [g.runs > 0 ? String(g.runs) : ""] : []),
+        agentView || g.source === "price table" ? "" : g.source === "native" ? "native" : `incl. ${formatCost(g.native_cost_usd)} native`,
       ]);
-      console.log(indent(renderTable([by[0].toUpperCase() + by.slice(1), "Cost", "Share", "Sessions", ""], rows, ["left", "right", "right", "right", "left"])));
+      const headers = [by[0].toUpperCase() + by.slice(1), "Cost", "Share", "Sessions", ...(agentView ? ["Runs"] : []), ""];
+      const aligns: ("left" | "right")[] = ["left", "right", "right", "right", ...(agentView ? ["right" as const] : []), "left"];
+      console.log(indent(renderTable(headers, rows, aligns)));
+      if (agentView) console.log(chalk.dim('\n  Agent types come from Claude Code\'s sub-agent metadata; "unknown type" means it was missing.'));
       if (t.native_sessions > 0) {
         console.log(
           chalk.dim(

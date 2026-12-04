@@ -93,6 +93,12 @@ const cost = (tokens * pricePerMillion) / 1_000_000;
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
 
+### Sub-agents
+
+Claude Code writes each sub-agent run to `<project>/<session>/subagents/agent-<id>.jsonl` with an undocumented `agent-<id>.meta.json`. `src/core/subagents.ts` recognises those paths (`subagentFileInfo`) and reads only `agentType` from the metadata (`readAgentType`, cleaned, max 60 characters, else `unknown type`). The Claude Code adapter gives sub-agent messages the parent's session id and project plus `agent_id`/`agent_type` (columns added by migration 6). `report --by agent` groups by `CASE native → '(native, not split)', no agent → '(main session)', else agent_type` and counts `DISTINCT agent_id` as runs.
+
+**Migration 6** first copies a non-empty file database with `VACUUM INTO <db>.pre-v6-<time>.bak` (`backupBeforeRepair`), adds the columns, and, only if rows were imported the old way, runs `IngestService.repairSubagentRows()`: an in-place `UPDATE` per source file (session id, project, agent id, type), dropping a row only when the parent already has the same message id, then recomputing session and daily summaries. It needs no transcript on disk and is idempotent. Live limits were never affected: `sessionFiles()` always counted sub-agent files with their session.
+
 ### Repo rules (`.kerf.json`)
 
 `src/guard/repoRules.ts` finds the nearest `.kerf.json` (upwards to the git root), parses it into `RepoRules` (never throws; every unknown key, invalid rule or newer version becomes a `problems` entry), caches it by mtime and size, reads the branch from `.git/HEAD` (worktree `.git` files included; no git process), and matches `*` patterns. `evaluateGuard` adds `RepoContext` to its result and merges the rules as "lower wins": the session limit is `min(yours, repo)` and records `origin`, `rulesFile`, `rule` and the looser `personalLimit`; `repo-daily` and `branch` are new scopes. Branch spend comes from `FileSpend.branches` (spend per branch per day, from each message's `gitBranch`; index version 2). The current model for model rules is the status line's saved `model.id`, else the transcript's last model. `guard.ignoreRepoRules` in `~/.kerf/config.json` lists files a user ignores.

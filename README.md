@@ -30,7 +30,7 @@ You need Node.js 20 or newer. Install globally: Claude Code's hooks need a stabl
 | `kerf init` | Set up hooks, the status line and limits (`--daily`, `--session`, `--project <usd> --period`) |
 | `kerf guard` | All limits in one place: `--max <usd> -- <cmd>` per run, `limits`, `list`, `status`, `allow` |
 | `kerf status` | Where am I now: spend, limits, recent sessions, projection (`kerf` alone runs this) |
-| `kerf report` | Where the money went, `--by project\|branch\|model\|day`, with `--json` and `--csv` |
+| `kerf report` | Where the money went, `--by project\|branch\|model\|day\|agent`, with `--json` and `--csv` |
 | `kerf ci` | AI cost for pull requests: `ci report` and `ci gate --max <usd>` |
 | `kerf doctor` | Troubleshooting, with the exact command to fix each problem |
 

@@ -2,6 +2,8 @@ import type Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { listNativeCosts } from "../guard/nativeCost.js";
+import { UNKNOWN_AGENT_TYPE, readAgentType, subagentFileInfo } from "./subagents.js";
+import { decodeProjectPath } from "./parser.js";
 import { calculateMessageCost } from "./costCalculator.js";
 import { isKnownModel } from "../pricing/registry.js";
 import { getAdapters } from "../adapters/registry.js";
@@ -42,8 +44,8 @@ export class IngestService {
       INSERT OR IGNORE INTO messages (
         message_id, session_id, project_path, model, timestamp,
         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-        cost_usd, source_file, tool, git_branch
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cost_usd, source_file, tool, git_branch, agent_id, agent_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.upsertSessionMeta = db.prepare(`
@@ -173,6 +175,8 @@ export class IngestService {
           sourceFile,
           tool,
           msg.gitBranch ?? null,
+          msg.agentId ?? null,
+          msg.agentId ? (msg.agentType ?? UNKNOWN_AGENT_TYPE) : null,
         );
         if (result.changes > 0) inserted++;
       }
@@ -375,6 +379,64 @@ export class IngestService {
     for (const s of touched) this.refreshSessionMeta(s);
     if (earliest) this.recomputeDailySummaries(earliest);
     return { upserted, removed };
+  }
+
+  /**
+   * Migration 6 repair: before 4.0, `kerf sync` imported each Claude Code
+   * sub-agent transcript as a session of its own (session id "agent-…", project
+   * decoded from the folder name "subagents"). Fix those rows in place, from
+   * the source file path alone, so it works even when the transcripts are gone:
+   * parent session id, the parent's project (as already recorded, else decoded
+   * from the project folder), agent_id, and agent_type from the metadata file
+   * when it still exists (else "unknown type"). Message costs are untouched, so
+   * every total stays the same. Safe to run again (rows already fixed are
+   * skipped). Returns how many rows were moved.
+   */
+  repairSubagentRows(): { rows: number; sessions: number } {
+    const files = this.db
+      .prepare(
+        `SELECT DISTINCT source_file FROM messages
+         WHERE agent_id IS NULL AND (source_file LIKE '%/subagents/%.jsonl' OR source_file LIKE '%\\subagents\\%.jsonl')`,
+      )
+      .all() as Array<{ source_file: string }>;
+    const parentProject = this.db.prepare(
+      `SELECT project_path FROM messages WHERE session_id = ? AND agent_id IS NULL AND source_file NOT LIKE '%subagents%' LIMIT 1`,
+    );
+    const move = this.db.prepare(
+      `UPDATE OR IGNORE messages SET session_id = ?, project_path = ?, agent_id = ?, agent_type = ?
+       WHERE source_file = ? AND agent_id IS NULL`,
+    );
+    // A row left behind by OR IGNORE duplicates one the parent already has: same message id.
+    const dropDuplicates = this.db.prepare(
+      `DELETE FROM messages WHERE source_file = ? AND agent_id IS NULL
+         AND message_id IN (SELECT message_id FROM messages WHERE session_id = ?)`,
+    );
+    const oldSessions = new Set<string>();
+    const parents = new Set<string>();
+    let rows = 0;
+    let earliest: string | null = null;
+    const run = this.db.transaction(() => {
+      for (const { source_file } of files) {
+        const sub = subagentFileInfo(source_file);
+        if (!sub) continue;
+        const project =
+          (parentProject.get(sub.parentSessionId) as { project_path: string } | undefined)?.project_path ??
+          decodeProjectPath(sub.projectDirName);
+        const day = (this.db.prepare(`SELECT MIN(date(timestamp)) AS d FROM messages WHERE source_file = ?`).get(source_file) as { d: string | null }).d;
+        if (day && (!earliest || day < earliest)) earliest = day;
+        for (const r of this.db.prepare(`SELECT DISTINCT session_id FROM messages WHERE source_file = ? AND agent_id IS NULL`).all(source_file) as Array<{ session_id: string }>) {
+          oldSessions.add(r.session_id);
+        }
+        rows += move.run(sub.parentSessionId, project, sub.agentId, readAgentType(source_file), source_file).changes;
+        dropDuplicates.run(source_file, sub.parentSessionId);
+        parents.add(sub.parentSessionId);
+      }
+    });
+    run();
+    for (const s of oldSessions) if (!parents.has(s)) this.refreshSessionMeta(s);
+    for (const s of parents) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { rows, sessions: parents.size };
   }
 
   /**

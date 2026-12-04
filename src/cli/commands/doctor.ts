@@ -45,7 +45,7 @@ interface Check {
 }
 
 const KERF_DIR = join(homedir(), ".kerf");
-const LATEST_MIGRATION = 5;
+const LATEST_MIGRATION = 6;
 
 function jsonlExists(dir: string): boolean {
   if (!existsSync(dir)) return false;

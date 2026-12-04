@@ -293,8 +293,17 @@ function showSessionDetail(db: Database.Database, sessionId: string, opts: Statu
     )
     .all(meta.session_id) as Array<{ model: string; cost: number; msgs: number; input: number; output: number }>;
 
+  const subagents = db
+    .prepare(
+      `SELECT COALESCE(agent_type, 'unknown type') AS type, COUNT(DISTINCT agent_id) AS runs, COUNT(*) AS msgs, SUM(cost_usd) AS cost
+       FROM messages WHERE session_id = ? AND agent_id IS NOT NULL GROUP BY 1 ORDER BY cost DESC`,
+    )
+    .all(meta.session_id) as Array<{ type: string; runs: number; msgs: number; cost: number }>;
+  const subagentCost = subagents.reduce((s, a) => s + a.cost, 0);
+  const subagentRuns = subagents.reduce((s, a) => s + a.runs, 0);
+
   if (opts.json) {
-    console.log(JSON.stringify({ session: { ...meta, models: parseModels(meta.models) }, messages, modelBreakdown }, null, 2));
+    console.log(JSON.stringify({ session: { ...meta, models: parseModels(meta.models) }, messages, modelBreakdown, subagents }, null, 2));
     return;
   }
 
@@ -304,6 +313,10 @@ function showSessionDetail(db: Database.Database, sessionId: string, opts: Statu
     `  Cost:      ${chalk.green(formatCost(meta.total_cost_usd ?? 0))}` +
       (meta.cost_source === "native" ? chalk.dim(" native: this session saved no transcript; Claude Code's own figure") : ""),
   );
+  if (subagentRuns > 0) {
+    const total = meta.total_cost_usd ?? 0;
+    console.log(`  Sub-agents: ${formatCost(subagentCost)} of ${formatCost(total)} (${total > 0 ? ((subagentCost / total) * 100).toFixed(0) : 0}%) in ${subagentRuns} run${subagentRuns === 1 ? "" : "s"}`);
+  }
   console.log(`  Messages:  ${meta.message_count}`);
   console.log(`  First:     ${meta.first_message_at}`);
   console.log(`  Last:      ${meta.last_message_at}`);
@@ -319,6 +332,11 @@ function showSessionDetail(db: Database.Database, sessionId: string, opts: Statu
       formatCost(m.cost_usd ?? 0),
     ]);
     console.log(indent(renderTable(["Time", "Model", "In", "Out", "Cost"], rows, ["left", "left", "right", "right", "right"])));
+  }
+  if (subagents.length > 0) {
+    console.log(chalk.bold("\n  Sub-agents:\n"));
+    const rows = subagents.map((a) => [a.type, String(a.runs), String(a.msgs), formatCost(a.cost)]);
+    console.log(indent(renderTable(["Type", "Runs", "Msgs", "Cost"], rows, ["left", "right", "right", "right"])));
   }
   if (modelBreakdown.length > 0) {
     console.log(chalk.bold("\n  By model:\n"));

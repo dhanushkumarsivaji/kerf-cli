@@ -78,11 +78,13 @@ Where the money went. Totals always match `kerf status` for the same period and 
 
 ```bash
 kerf report                              # this week, by model
-kerf report --by project                 # project | branch | model | day
+kerf report --by project                 # project | branch | model | day | agent
 kerf report --by branch --period month
 kerf report --by day --period month --csv > spend.csv
 kerf report --project ~/code/app --json
 ```
+
+`--by agent` splits each session's cost between the main conversation and its sub-agents, by sub-agent type, with how many runs each had. The type comes from Claude Code's sub-agent metadata (not documented, so kerf reads only the type and shows `unknown type` when it is missing); sessions that saved no transcript show as `(native, not split)`. `kerf status <id>` shows a session's sub-agent share and a table per type.
 
 It reads new session logs first (`--no-sync` skips that), shows the cache hit rate (the share of prompt tokens read from Claude's prompt cache, billed far below fresh input), and marks rows that include `native` figures.
 

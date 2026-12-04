@@ -306,11 +306,11 @@ describe("report: where the money went", () => {
     const h = makeHome();
     spend3(h);
     const csv = h.kerf(["report", "--by", "project", "--csv"]).stdout.trim().split("\n");
-    expect(csv[0]).toBe("project,cost_usd,share,sessions,messages,native_cost_usd,source");
+    expect(csv[0]).toBe("project,cost_usd,share,sessions,messages,runs,native_cost_usd,source");
     expect(csv).toHaveLength(2);
     const bad = h.kerf(["report", "--by", "color"]);
     expect(bad.status).toBe(1);
-    expect(bad.stderr).toMatch(/Invalid --by: color\. Use project\|branch\|model\|day/);
+    expect(bad.stderr).toMatch(/Invalid --by: color\. Use project\|branch\|model\|day\|agent\./);
     expect(h.kerf(["report", "--period", "decade"]).status).toBe(1);
   });
 });
@@ -375,5 +375,53 @@ describe("repo rules (.kerf.json) from the command line", () => {
     const r = h.kerf(["ci", "gate", "--branch", "feature/login", "--any-project"]);
     expect(r.status).toBe(2);
     expect(r.stderr).toMatch(/--max <usd> is required, unless \.kerf\.json has a branch limit for this branch/);
+  });
+});
+
+describe("cost per sub-agent", () => {
+  /** A session with two sub-agent runs; all names and types are made up. */
+  function withSubagents(h: Home): void {
+    writeFileSync(join(h.transcriptDir, "sess-1.jsonl"), assistantLine("msg-main"));
+    const sub = join(h.transcriptDir, "sess-1", "subagents");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(join(sub, "agent-a1.jsonl"), assistantLine("msg-a1") + assistantLine("msg-a1b"));
+    writeFileSync(join(sub, "agent-a1.meta.json"), JSON.stringify({ agentType: "helper-alpha" }));
+    writeFileSync(join(sub, "agent-b2.jsonl"), assistantLine("msg-b2"));
+  }
+
+  it("report --by agent: main session, each type with runs, and unknown type", () => {
+    const h = makeHome();
+    withSubagents(h);
+    const text = h.kerf(["report", "--by", "agent", "--period", "today"]).stdout;
+    expect(text).toMatch(/Total: +\$12\.00 +in 1 session\(s\), 4 messages/);
+    expect(text).toMatch(/helper-alpha +\$6\.00 +50% +1 +1/);
+    expect(text).toMatch(/\(main session\) +\$3\.00 +25% +1/);
+    expect(text).toMatch(/unknown type +\$3\.00 +25% +1 +1/);
+    expect(text).toMatch(/"unknown type" means it was missing/);
+    const json = JSON.parse(h.kerf(["report", "--by", "agent", "--period", "today", "--json", "--no-sync"]).stdout) as { groups: Array<{ key: string; runs: number }> };
+    expect(json.groups.map((g) => [g.key, g.runs])).toEqual([["helper-alpha", 1], ["(main session)", 0], ["unknown type", 1]]);
+  });
+
+  it("status <id> shows the sub-agent share; sub-agent runs are not sessions of their own", () => {
+    const h = makeHome();
+    withSubagents(h);
+    const detail = h.kerf(["status", "sess-1"]).stdout;
+    expect(detail).toMatch(/Cost: +\$12\.00/);
+    expect(detail).toMatch(/Sub-agents: \$9\.00 of \$12\.00 \(75%\) in 2 runs/);
+    expect(detail).toMatch(/helper-alpha +1 +2 +\$6\.00/);
+    expect(detail).toMatch(/unknown type +1 +1 +\$3\.00/);
+    const list = h.kerf(["status", "--sessions", "--json", "--no-sync"]).stdout;
+    expect((JSON.parse(list) as Array<{ session_id: string }>).map((s) => s.session_id)).toEqual(["sess-1"]);
+    const statusJson = JSON.parse(h.kerf(["status", "sess-1", "--json", "--no-sync"]).stdout) as { subagents: Array<{ type: string; runs: number }> };
+    expect(statusJson.subagents.map((a) => a.type)).toEqual(["helper-alpha", "unknown type"]);
+  });
+
+  it("status and report totals still agree", () => {
+    const h = makeHome();
+    withSubagents(h);
+    const status = JSON.parse(h.kerf(["status", "--json"]).stdout) as { totals: { cost_usd: number } };
+    const report = JSON.parse(h.kerf(["report", "--by", "agent", "--period", "today", "--json"]).stdout) as { totals: { cost_usd: number } };
+    expect(report.totals.cost_usd).toBeCloseTo(status.totals.cost_usd, 9);
+    expect(status.totals.cost_usd).toBeCloseTo(12, 9);
   });
 });
