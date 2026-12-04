@@ -71,7 +71,7 @@ Claude Code (full support, including limits and the status line), Codex CLI, and
 
 ## Privacy in one paragraph
 
-Session data, costs and the database stay on your machine. kerf sends nothing about you or your usage. Its only automatic network call is a once-a-day download of LiteLLM's public price list (turn it off with `KERF_PRICING_AUTO_REFRESH=0`). Webhook alerts from `kerf monitor` are opt-in. Details: [docs/privacy.md](docs/privacy.md).
+Session data, costs and the database stay on your machine. kerf sends nothing about you or your usage. Its only automatic network call is a once-a-day download of LiteLLM's public price list (turn it off with `KERF_PRICING_AUTO_REFRESH=0`). Webhook alerts from `kerf monitor` are opt-in, and so is `kerf monitor --otel`, which listens on 127.0.0.1 only and drops e-mail, account and organization ids before storing anything. Details: [docs/privacy.md](docs/privacy.md).
 
 ## Contributing
 

@@ -6,6 +6,7 @@ import { AlertDispatcher } from "../../core/alerts.js";
 import { loadAlertConfig } from "../../core/config.js";
 import type { AlertChannel } from "../../core/alerts.js";
 import { exitCli } from "../exit.js";
+import { OTEL_DEFAULT_PORT, claudeCodeOtelEnv, startOtelReceiver } from "../../otel/receiver.js";
 
 /** Sessions touched within this window are considered "active" and worth checking. */
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
@@ -18,6 +19,8 @@ export function registerMonitorCommand(program: Command): void {
     .option("--severity <level>", "Minimum severity: warning|critical")
     .option("-i, --interval <ms>", "Poll interval in ms", "3000")
     .option("--once", "Run a single check and exit (useful for testing/cron)")
+    .option("--otel", "Also receive Claude Code's OpenTelemetry cost events on 127.0.0.1 (off by default)")
+    .option("--otel-port <port>", "Port for --otel", String(OTEL_DEFAULT_PORT))
     .action(async (opts) => {
       const severity = opts.severity as "warning" | "critical" | undefined;
       if (severity && severity !== "warning" && severity !== "critical") {
@@ -75,6 +78,24 @@ export function registerMonitorCommand(program: Command): void {
       if (opts.once) {
         await tick();
         return;
+      }
+
+      if (opts.otel) {
+        const port = Number(opts.otelPort);
+        if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+          console.error(chalk.red(`--otel-port must be a port number, got: ${opts.otelPort}`));
+          exitCli(1);
+        }
+        try {
+          await startOtelReceiver({ port });
+        } catch (err) {
+          console.error(chalk.red(`kerf monitor --otel: could not listen on 127.0.0.1:${port} (${(err as Error).message}). Is another collector using it? Try --otel-port.`));
+          exitCli(1);
+        }
+        console.log(chalk.bold("kerf monitor --otel") + chalk.dim(` — receiving Claude Code cost events on http://127.0.0.1:${port} (this machine only).`));
+        console.log(chalk.dim("  Set these in the shell that starts Claude Code (Claude Code ignores them in a repository's .claude/settings.json):"));
+        for (const line of claudeCodeOtelEnv(port)) console.log(chalk.dim(`    ${line}`));
+        console.log(chalk.dim("  kerf keeps only the model, tokens, cost, session id and sub-agent name of each request; account and e-mail fields are dropped."));
       }
 
       console.log(

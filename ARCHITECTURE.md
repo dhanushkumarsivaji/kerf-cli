@@ -93,6 +93,10 @@ const cost = (tokens * pricePerMillion) / 1_000_000;
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
 
+### OpenTelemetry receiver (`kerf monitor --otel`)
+
+`src/otel/receiver.ts` is a `node:http` server bound to `127.0.0.1` (no option to change the host; non-loopback peers get 403). `POST /v1/logs` with a JSON body (max 8 MB, max 10,000 events per request) is parsed as an OTLP `ExportLogsServiceRequest`; `toOtelRequest` keeps only records with `event.name` `api_request` and copies an allow-list (session id, model, `cost_usd` or `cost_usd_micros`, token counts, `request_id`, `query_source`, `agent.name`) into `~/.kerf/otel-requests.jsonl`. Standard attributes such as `user.email`, `user.account_uuid`, `user.account_id` and `organization.id` (https://code.claude.com/docs/en/monitoring-usage) are never copied. `IngestService.ingestOtelRequests` inserts one `native` row per request (`message_id` `otel:<request_id>`, `INSERT OR IGNORE`) for sessions with no transcript rows, deletes that session's `native:` status-line row, and removes the `otel:` rows once a transcript is ingested. `/v1/metrics` and `/v1/traces` are accepted and ignored; protobuf gets 415.
+
 ### Cloud CI (`kerf guard` runs)
 
 `src/guard/runLog.ts`: at the end of every run (and when a limit stops it from starting), `runGuarded` builds a `GuardRunRecord` (program name only, branch from the CI variables or `.git/HEAD`, limit, spend, `files` = spend per transcript from `runFileSpend`, result). It is appended to `~/.kerf/guard-runs.jsonl` when the run spent something or a job summary is being written, and `writeJobSummary` appends a Markdown table to `$GITHUB_STEP_SUMMARY`. `addGuardRuns` (in `core/ciReporter.ts`) adds a run's per-file spend to the `ci report`/`ci gate` total only when no message from that file is in the database for the branch.

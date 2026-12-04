@@ -153,6 +153,17 @@ Persistent settings in `~/.kerf/config.json`:
 
 Desktop notifications work on macOS, Linux (`notify-send`) and Windows.
 
+**`kerf monitor --otel`** also receives Claude Code's own per-request cost, live, over OpenTelemetry. It is off by default and listens on `127.0.0.1:4318` only (`--otel-port` to change). In the shell that starts Claude Code (Claude Code ignores these in a repository's `.claude/settings.json`):
+
+```bash
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_LOGS_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json
+export OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4318/v1/logs
+```
+
+kerf keeps only the model, token counts, estimated cost, session id and sub-agent name of each `api_request` event; Claude Code's events also carry your e-mail and account and organization ids, which kerf drops before storing anything ([monitoring docs](https://code.claude.com/docs/en/monitoring-usage)). The events count, labelled `native`, only for sessions that saved no transcript, and replace the status line's single figure for them; a transcript, once read, replaces both. kerf accepts JSON only, because protobuf would need another dependency.
+
 ### Others
 
 - `kerf pricing list | update | unknown | reprice`: see [prices](pricing.md).

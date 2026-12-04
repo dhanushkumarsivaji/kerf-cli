@@ -10,6 +10,7 @@
 - **No telemetry.** kerf does not phone home.
 - **No API key needed.**
 - **Network:** once a day at most, kerf downloads LiteLLM's public price list (a plain download; nothing is sent). Turn it off with `KERF_PRICING_AUTO_REFRESH=0` (see "Keeping prices accurate").
+- **Opt-in local listener:** `kerf monitor --otel` receives Claude Code's OpenTelemetry events on 127.0.0.1 only and keeps model, tokens, cost, session id and sub-agent name; e-mail, account and organization ids are dropped before anything is stored.
 - **Opt-in outbound call:** `kerf monitor --webhook <url>` sends anomaly alert text to a webhook URL you explicitly configure. It sends only the alert description — no session content, no file paths.
 - **Your database is yours.** `~/.kerf/kerf.db` is a standard SQLite file. Open it with any SQLite client, back it up, or delete it.
 - **Open source, MIT licensed.** Read every line of code at [github.com/dhanushkumarsivaji/kerf-cli](https://github.com/dhanushkumarsivaji/kerf-cli).

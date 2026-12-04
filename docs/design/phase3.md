@@ -25,7 +25,10 @@ Built in 4.0: `kerf guard` writes a GitHub Actions job summary and a run log; `k
 **Option B (build first):** headless runs on CI (`kerf guard --max … -- claude -p …`) already record their spend in a run file. Append a summary to `$GITHUB_STEP_SUMMARY` when it is set, and let `kerf ci report` include those runs. Note: the status line does not run under `claude -p`, so the price table is the live figure; Claude Code's own total only arrives in its final `--output-format json` result. About half a day.
 **Option A (decide after B):** developers' machines record per-branch spend locally (`messages.git_branch`); `kerf ci note` writes a summary into the commit as a git note (`refs/notes/kerf`, pushed explicitly); CI sums the notes for the PR's commits. Self-reported, not tamper-proof; easy to forget to push. About 3 days.
 
-## 4. Live OpenTelemetry receiver
+## 4. Live OpenTelemetry receiver: built
+
+Built in 4.0 as `kerf monitor --otel`: 127.0.0.1 only, off by default, JSON only, allow-listed fields (identity attributes dropped), events counted only for sessions with no transcript. See [commands](../commands.md#kerf-monitor). Original notes:
+
 
 **Goal:** accept Claude Code's OpenTelemetry events live.
 **Why it is worth more now:** it is the only source of Claude Code's own per-request cost for sessions that save no transcript (nested sessions), and per sub-agent (`agent.name`).

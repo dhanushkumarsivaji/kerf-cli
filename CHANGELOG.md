@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Added: live OpenTelemetry receiver (`kerf monitor --otel`)
+- Off by default. Listens on 127.0.0.1 only (default port 4318), accepts OTLP/HTTP JSON at `/v1/logs` (protobuf gets a 415 naming the setting to change), and keeps only an allow-list of fields from Claude Code's `api_request` events. E-mail, account and organization ids, host paths, prompt ids and any other attribute are dropped before storing; a test proves none reaches the file or the database.
+- Events go to `~/.kerf/otel-requests.jsonl` and, on the next sync, into history as `native` rows, only for sessions with no transcript (they replace the status line's single native figure; a transcript replaces both), so nothing is counted twice. Retried exports are stored once (by request id).
+- Settings for Claude Code follow the monitoring docs: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4318/v1/logs`.
+
 ### Added: AI cost on cloud CI (`kerf guard` job summary)
 - On GitHub Actions (`GITHUB_STEP_SUMMARY` set), each `kerf guard` run appends a table to the job summary: program name only (never arguments), branch, limit, spend and result.
 - Finished runs are recorded in `~/.kerf/guard-runs.jsonl` with spend per transcript file. `kerf ci report` and `kerf ci gate` include them for the branch, skipping transcripts already in the database for that branch, so cloud runners no longer report $0 for agent work done there and nothing is counted twice.

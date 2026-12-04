@@ -57,7 +57,7 @@ For the session limit kerf uses the **larger** of the two, so the limit can only
 - **It still counts them**, by Claude Code's own figure (labelled `native`) and only while no transcript exists for that session. If a transcript appears later, it replaces the native figure, so a session is never counted twice.
   - Project budgets and the daily cap include them; the label then reads `price table + native`.
   - `kerf sync` adds them to history, marked `native` in `kerf status` and `kerf report`.
-  - This needs kerf's status line, because that is where Claude Code's figure comes from.
+  - This needs kerf's status line, because that is where Claude Code's figure comes from, or `kerf monitor --otel`, which receives Claude Code's per-request cost over OpenTelemetry (see [commands](commands.md#kerf-monitor)).
 - **`kerf guard` fixes it for its own runs.** Started from inside a Claude Code session, `kerf guard` sets `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` for the command it runs and prints one line saying so. **Side effect:** that session then appears in `claude --resume` and `claude --continue`, like any normal session.
 - **`CLAUDE_CONFIG_DIR` is honoured.** If you moved Claude Code's folder, kerf reads transcripts, settings and CLAUDE.md from there.
 

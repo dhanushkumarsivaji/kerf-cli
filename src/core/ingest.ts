@@ -4,6 +4,9 @@ import { dirname } from "node:path";
 import { listNativeCosts } from "../guard/nativeCost.js";
 import { UNKNOWN_AGENT_TYPE, readAgentType, subagentFileInfo } from "./subagents.js";
 import { decodeProjectPath } from "./parser.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { KERF_OTEL_REQUESTS } from "./paths.js";
 import { calculateMessageCost } from "./costCalculator.js";
 import { isKnownModel } from "../pricing/registry.js";
 import { getAdapters } from "../adapters/registry.js";
@@ -321,7 +324,10 @@ export class IngestService {
     }
 
     // Sessions with no transcript, known only by Claude Code's own figure.
-    if (!toolFilter || toolFilter.includes("claude-code")) this.ingestNativeOnly();
+    if (!toolFilter || toolFilter.includes("claude-code")) {
+      this.ingestNativeOnly();
+      this.ingestOtelRequests();
+    }
 
     // Recompute daily summaries for the last 7 days
     this.recomputeDailySummaries();
@@ -358,10 +364,12 @@ export class IngestService {
     const touched = new Set<string>();
     let earliest: string | null = null;
     const run = this.db.transaction(() => {
-      for (const n of all) {
+      const hasOtel = this.db.prepare(`SELECT 1 FROM messages WHERE session_id = ? AND message_id LIKE 'otel:%' LIMIT 1`);
+    for (const n of all) {
         const id = `native:${n.sessionId}`;
         const day = n.at.slice(0, 10);
-        if (existsSync(n.transcriptPath)) {
+        // The transcript replaces the native figure; per-request OpenTelemetry figures do too.
+        if (existsSync(n.transcriptPath) || hasOtel.get(n.sessionId)) {
           if (remove.run(id, n.sessionId).changes > 0) {
             removed++;
             touched.add(n.sessionId);
@@ -437,6 +445,81 @@ export class IngestService {
     for (const s of parents) this.refreshSessionMeta(s);
     if (earliest) this.recomputeDailySummaries(earliest);
     return { rows, sessions: parents.size };
+  }
+
+  /**
+   * Claude Code api_request events received by `kerf monitor --otel`
+   * (src/otel/receiver.ts). Same rule as the status line's native figure: they
+   * count only for sessions with no transcript in the database. Per-request
+   * events replace that session's single native figure; once a transcript is
+   * ingested, its rows replace the events. So a session is never counted twice.
+   */
+  ingestOtelRequests(path: string = KERF_OTEL_REQUESTS): { inserted: number; removed: number } {
+    let text = "";
+    try {
+      if (!existsSync(path)) return { inserted: 0, removed: 0 };
+      text = readFileSync(path, "utf-8");
+    } catch {
+      return { inserted: 0, removed: 0 };
+    }
+    const bySession = new Map<string, Array<Record<string, unknown>>>();
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line) as Record<string, unknown>;
+        if (typeof e.sessionId !== "string" || typeof e.model !== "string" || typeof e.costUsd !== "number" || typeof e.timestamp !== "string") continue;
+        const list = bySession.get(e.sessionId) ?? [];
+        list.push(e);
+        bySession.set(e.sessionId, list);
+      } catch {
+        // skip a damaged line
+      }
+    }
+    const hasTranscript = this.db.prepare(`SELECT 1 FROM messages WHERE session_id = ? AND cost_source != 'native' LIMIT 1`);
+    const projectOf = this.db.prepare(`SELECT project_path FROM messages WHERE session_id = ? LIMIT 1`);
+    const dropOtel = this.db.prepare(`DELETE FROM messages WHERE session_id = ? AND message_id LIKE 'otel:%'`);
+    const dropNative = this.db.prepare(`DELETE FROM messages WHERE session_id = ? AND message_id = 'native:' || ?`);
+    const insert = this.db.prepare(`
+      INSERT OR IGNORE INTO messages (
+        message_id, session_id, project_path, model, timestamp, input_tokens, output_tokens,
+        cache_read_tokens, cache_creation_tokens, cost_usd, source_file, tool, cost_source, agent_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'claude-code', 'native', ?)
+    `);
+    let inserted = 0;
+    let removed = 0;
+    const touched = new Set<string>();
+    let earliest: string | null = null;
+    const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+    const run = this.db.transaction(() => {
+      for (const [sessionId, events] of bySession) {
+        if (hasTranscript.get(sessionId)) {
+          const r = dropOtel.run(sessionId).changes;
+          if (r > 0) {
+            removed += r;
+            touched.add(sessionId);
+          }
+          continue;
+        }
+        const project = (projectOf.get(sessionId) as { project_path: string } | undefined)?.project_path ?? "(unknown project)";
+        dropNative.run(sessionId, sessionId);
+        for (const e of events) {
+          const id = `otel:${typeof e.requestId === "string" ? e.requestId : createHash("sha1").update(JSON.stringify(e)).digest("hex").slice(0, 16)}`;
+          const res = insert.run(
+            id, sessionId, project, e.model, e.timestamp,
+            n(e.inputTokens), n(e.outputTokens), n(e.cacheReadTokens), n(e.cacheCreationTokens), n(e.costUsd),
+            path, typeof e.agentName === "string" ? e.agentName : null,
+          );
+          inserted += res.changes;
+        }
+        touched.add(sessionId);
+        const day = events.map((e) => String(e.timestamp).slice(0, 10)).sort()[0];
+        if (day && (!earliest || day < earliest)) earliest = day;
+      }
+    });
+    run();
+    for (const s of touched) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { inserted, removed };
   }
 
   /**

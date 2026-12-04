@@ -61,6 +61,7 @@ export function registerSyncCommand(program: Command): void {
 
         // Sessions with no transcript, known only by Claude Code's own figure (native).
         const native = !filter || filter.includes("claude-code") ? ingest.ingestNativeOnly() : { upserted: 0, removed: 0 };
+        if (!filter || filter.includes("claude-code")) ingest.ingestOtelRequests();
 
         // Recompute daily summaries once after all adapters have ingested.
         ingest.recomputeDailySummaries();
