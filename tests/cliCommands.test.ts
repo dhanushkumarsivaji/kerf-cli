@@ -425,3 +425,33 @@ describe("cost per sub-agent", () => {
     expect(status.totals.cost_usd).toBeCloseTo(12, 9);
   });
 });
+
+describe("ci report on a cloud runner includes kerf guard runs", () => {
+  it("reads ~/.kerf/guard-runs.jsonl", () => {
+    const h = makeHome();
+    mkdirSync(join(h.home, ".kerf"), { recursive: true });
+    const record = {
+      id: "r1",
+      startedAt: new Date().toISOString(),
+      endedAt: new Date().toISOString(),
+      cwd: h.project,
+      branch: "feature/ci",
+      program: "claude",
+      maxUsd: 10,
+      spentUsd: 2.5,
+      files: { [join(h.transcriptDir, "gone.jsonl")]: 2.5 },
+      exitCode: 0,
+      result: "finished",
+    };
+    writeFileSync(join(h.home, ".kerf", "guard-runs.jsonl"), JSON.stringify(record) + "\n");
+    const json = JSON.parse(h.kerf(["ci", "report", "--branch", "feature/ci", "--format", "json"]).stdout) as {
+      totalCostUsd: number;
+      guardRuns: { runs: number; addedUsd: number };
+    };
+    expect(json.totalCostUsd).toBeCloseTo(2.5, 9);
+    expect(json.guardRuns).toMatchObject({ runs: 1, addedUsd: 2.5 });
+    const gate = h.kerf(["ci", "gate", "--branch", "feature/ci", "--max", "2"]);
+    expect(gate.status).toBe(1);
+    expect(gate.stderr).toMatch(/is \$2\.50, over the \$2\.00 limit/);
+  });
+});

@@ -17,6 +17,8 @@ export const KERF_UNKNOWN_PENDING = join(KERF_DIR, "unknown-models.json");
 export const KERF_NATIVE_DIR = join(KERF_DIR, "native");
 /** Last native-vs-price-table comparison and mismatches per model. */
 export const KERF_CROSS_CHECK = join(KERF_DIR, "cross-check.json");
+/** Finished `kerf guard` runs, for `kerf ci report` and the CI job summary (src/guard/runLog.ts). */
+export const KERF_GUARD_RUNS_LOG = join(KERF_DIR, "guard-runs.jsonl");
 /** Live sessions whose transcript never appeared (see src/guard/transcriptWatch.ts). */
 export const KERF_NO_TRANSCRIPT = join(KERF_DIR, "no-transcript.json");
 export const KERF_DB_FILE = join(KERF_DIR, "kerf.db");

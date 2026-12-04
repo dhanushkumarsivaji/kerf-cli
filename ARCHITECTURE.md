@@ -93,6 +93,10 @@ const cost = (tokens * pricePerMillion) / 1_000_000;
 
 Claude Code streams responses, producing intermediate JSONL entries with partial data (e.g., `output_tokens: 1`). The parser deduplicates by message ID, keeping the **last** occurrence for each ID to get final token counts.
 
+### Cloud CI (`kerf guard` runs)
+
+`src/guard/runLog.ts`: at the end of every run (and when a limit stops it from starting), `runGuarded` builds a `GuardRunRecord` (program name only, branch from the CI variables or `.git/HEAD`, limit, spend, `files` = spend per transcript from `runFileSpend`, result). It is appended to `~/.kerf/guard-runs.jsonl` when the run spent something or a job summary is being written, and `writeJobSummary` appends a Markdown table to `$GITHUB_STEP_SUMMARY`. `addGuardRuns` (in `core/ciReporter.ts`) adds a run's per-file spend to the `ci report`/`ci gate` total only when no message from that file is in the database for the branch.
+
 ### Sub-agents
 
 Claude Code writes each sub-agent run to `<project>/<session>/subagents/agent-<id>.jsonl` with an undocumented `agent-<id>.meta.json`. `src/core/subagents.ts` recognises those paths (`subagentFileInfo`) and reads only `agentType` from the metadata (`readAgentType`, cleaned, max 60 characters, else `unknown type`). The Claude Code adapter gives sub-agent messages the parent's session id and project plus `agent_id`/`agent_type` (columns added by migration 6). `report --by agent` groups by `CASE native → '(native, not split)', no agent → '(main session)', else agent_type` and counts `DISTINCT agent_id` as runs.

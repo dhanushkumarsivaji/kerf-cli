@@ -62,3 +62,17 @@ Exit codes: `0` = within limit, `1` = over limit, `2` = bad arguments.
     max-usd: "20"           # optional — fail the job if over $20
     comment-summary: "true" # append the report to the job summary
 ```
+
+## Agent runs on a CI runner
+
+A cloud CI runner does not have your developers' session logs, so `kerf ci report` there only sees agent work done on the runner itself. Run that work through `kerf guard`:
+
+```yaml
+- run: npm install -g kerf-cli
+- run: kerf guard --max 5 -- claude -p "fix the failing tests"
+- run: kerf ci report --format markdown >> "$GITHUB_STEP_SUMMARY"
+```
+
+- When `GITHUB_STEP_SUMMARY` is set, every `kerf guard` run appends a short table to the job summary: the program name (never its arguments, which can hold a prompt), the branch, the limit, what it spent (kerf's price table) and how it ended (finished, stopped at the limit, or not started because a limit was already reached).
+- Each finished run is also recorded in `~/.kerf/guard-runs.jsonl` with its spend per transcript file. `kerf ci report` and `kerf ci gate` add that spend for the branch, except for transcripts already in kerf's database for the branch, so nothing is counted twice. The branch comes from `GITHUB_HEAD_REF`, `GITHUB_REF_NAME`, `CI_COMMIT_REF_NAME` or `BRANCH_NAME`, because CI checkouts are often detached.
+- Claude Code's status line does not run under `claude -p`, so these figures are kerf's price-table estimate.

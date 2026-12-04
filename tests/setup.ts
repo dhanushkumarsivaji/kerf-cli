@@ -4,3 +4,6 @@ import { loadPricingTable, setUnknownModelHandler } from "../src/pricing/registr
 // warnings would only add noise to test output.
 loadPricingTable({ overridePath: null, cachePath: null });
 setUnknownModelHandler(() => {});
+
+// kerf guard writes a GitHub Actions job summary when this is set; tests must never touch the real one.
+delete process.env.GITHUB_STEP_SUMMARY;

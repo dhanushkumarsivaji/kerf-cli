@@ -5,11 +5,14 @@ import { initDatabase } from "../../db/schema.js";
 import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
 import {
+  addGuardRuns,
   computeCiCost,
   renderCiMarkdown,
   type CiCostResult,
 } from "../../core/ciReporter.js";
 import { exitCli } from "../exit.js";
+import { readRunLog } from "../../guard/runLog.js";
+import { samePath } from "../../core/paths.js";
 import { branchRulesFor, describeBranchRule, findRulesFile, ignoredEntry, modelRuleFor, readRules } from "../../guard/repoRules.js";
 import { loadGuardConfig, periodStartDay } from "../../guard/limits.js";
 
@@ -32,6 +35,11 @@ export function detectBranch(cwd: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Add this machine's finished `kerf guard` runs for the branch (cloud CI). */
+function withRuns(db: Parameters<typeof computeCiCost>[0], result: CiCostResult, m: { branch: string | null; project: string | null; since: string | null }): CiCostResult {
+  return addGuardRuns(db, result, readRunLog(), { ...m, samePath });
 }
 
 /** The later of two YYYY-MM-DD dates (null = no lower bound). */
@@ -80,7 +88,7 @@ export function registerCiCommand(program: Command): void {
             /* non-fatal */
           }
         }
-        const result = computeCiCost(db, { branch, project, since });
+        const result = withRuns(db, computeCiCost(db, { branch, project, since }), { branch, project, since });
         if (opts.format === "json") {
           console.log(JSON.stringify(result, null, 2));
         } else {
@@ -127,7 +135,7 @@ export function registerCiCommand(program: Command): void {
             /* non-fatal */
           }
         }
-        result = computeCiCost(db, { branch, project, since });
+        result = withRuns(db, computeCiCost(db, { branch, project, since }), { branch, project, since });
         // Each matching branch rule over its own period (total, or since the period start).
         const label = branch ? `branch '${branch}'` : "current scope";
         const checks: Array<{ cost: number; limit: number; from: string }> = [];

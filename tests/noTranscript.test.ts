@@ -206,7 +206,7 @@ describe("4. kerf guard inside a Claude Code session", () => {
         command: [process.execPath, "-e", `require("fs").writeFileSync(${JSON.stringify(out)}, process.env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE || "unset")`],
         cwd: sb.projectPath,
         pollMs: 20,
-        deps: { ...sb.deps(), runsDir: join(sb.root, "kerf", "runs"), overridePath: join(sb.root, "kerf", "override.json") },
+        deps: { ...sb.deps(), runsDir: join(sb.root, "kerf", "runs"), overridePath: join(sb.root, "kerf", "override.json"), runsLogPath: join(sb.root, "kerf", "guard-runs.jsonl") },
         stdio: "pipe",
         env,
         log: (l) => logs.push(l),

@@ -32,6 +32,8 @@ export interface RunDeps {
   index?: SpendIndex;
   projectsDir?: string;
   runsDir?: string;
+  /** Finished-run log (default ~/.kerf/guard-runs.jsonl). */
+  runsLogPath?: string;
 }
 
 /** Transcripts in the project's Claude Code directory (case-insensitive match). */
@@ -76,6 +78,19 @@ export function endRun(path: string): void {
   } catch {
     // ignore
   }
+}
+
+/** USD spent per transcript file since the run started (files with no new spend left out). */
+export function runFileSpend(state: RunState, deps: RunDeps = {}): Record<string, number> {
+  const index = deps.index ?? new SpendIndex();
+  const projectsDir = deps.projectsDir ?? CLAUDE_PROJECTS;
+  const out: Record<string, number> = {};
+  for (const f of runTranscriptFiles(state.cwd, projectsDir)) {
+    const d = Math.max(0, index.update(f).total - (state.baseline[f] ?? 0));
+    if (d > 0) out[f] = d;
+  }
+  if (!deps.index) index.save();
+  return out;
 }
 
 /** USD spent in the project's transcripts since the run started. */

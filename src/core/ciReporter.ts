@@ -17,6 +17,8 @@ export interface CiCostResult {
   messageCount: number;
   sessionCount: number;
   byModel: Array<{ model: string; costUsd: number; messages: number }>;
+  /** `kerf guard` runs on this machine for the branch (see addGuardRuns). */
+  guardRuns?: { runs: number; costUsd: number; addedUsd: number };
 }
 
 /**
@@ -95,11 +97,55 @@ export function renderCiMarkdown(result: CiCostResult): string {
       lines.push(`| ${m.model} | ${fmt(m.costUsd)} | ${m.messages} |`);
     }
   }
-  if (result.messageCount === 0) {
+  if (result.guardRuns) {
+    const g = result.guardRuns;
+    lines.push("");
+    lines.push(
+      `kerf guard runs on this machine for this branch: ${g.runs}, ${fmt(g.costUsd)} (kerf price table); ${fmt(g.addedUsd)} of it was not in the database yet and is included in the total.`,
+    );
+  }
+  if (result.messageCount === 0 && !result.guardRuns) {
     lines.push("");
     lines.push(
       "_No tagged usage found for this branch in the local kerf database._",
     );
   }
   return lines.join("\n");
+}
+
+
+/**
+ * Add finished `kerf guard` runs (src/guard/runLog.ts) for this branch and
+ * project. A run's spend per transcript file is added to the total only when
+ * that file's messages are not already in kerf's database for this branch, so
+ * nothing is counted twice (on a CI runner that ran `kerf sync`, the
+ * transcripts may already be there, but often under a detached-HEAD branch).
+ */
+export function addGuardRuns(
+  db: Database.Database,
+  result: CiCostResult,
+  runs: Array<{ cwd: string; branch: string | null; startedAt: string; spentUsd: number; files: Record<string, number> }>,
+  match: { branch: string | null; project: string | null; since: string | null; samePath: (a: string, b: string) => boolean },
+): CiCostResult {
+  const inDb = db.prepare(
+    match.branch
+      ? "SELECT 1 FROM messages WHERE source_file = ? AND git_branch = ? LIMIT 1"
+      : "SELECT 1 FROM messages WHERE source_file = ? LIMIT 1",
+  );
+  let count = 0;
+  let cost = 0;
+  let added = 0;
+  for (const r of runs) {
+    if (match.branch && r.branch !== match.branch) continue;
+    if (match.project && !match.samePath(r.cwd, match.project)) continue;
+    if (match.since && r.startedAt.slice(0, 10) < match.since.slice(0, 10)) continue;
+    count++;
+    cost += r.spentUsd;
+    for (const [file, usd] of Object.entries(r.files)) {
+      const known = match.branch ? inDb.get(file, match.branch) : inDb.get(file);
+      if (!known) added += usd;
+    }
+  }
+  if (count === 0) return result;
+  return { ...result, totalCostUsd: result.totalCostUsd + added, guardRuns: { runs: count, costUsd: cost, addedUsd: added } };
 }

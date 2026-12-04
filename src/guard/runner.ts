@@ -2,7 +2,9 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { basename, delimiter, extname, isAbsolute, join } from "node:path";
 import { SpendIndex } from "./spendIndex.js";
-import { RUN_ENV, endRun, runSpend, startRun, type RunDeps } from "./run.js";
+import { RUN_ENV, endRun, runFileSpend, runSpend, startRun, type RunDeps } from "./run.js";
+import { appendRunLog, ciBranch, programName, writeJobSummary, type GuardRunRecord } from "./runLog.js";
+import { randomUUID } from "node:crypto";
 import { describeLimit, evaluateGuard, formatUsd, type GuardDeps, type LimitStatus } from "./limits.js";
 
 /**
@@ -132,6 +134,30 @@ function killTree(child: ChildProcess, force: boolean): void {
   }
 }
 
+/**
+ * Record a finished run (src/guard/runLog.ts): append it to the run log and,
+ * on GitHub Actions, to the job summary. Recorded when a job summary is being
+ * written or the run spent something.
+ */
+function finishRecord(
+  opts: GuardRunOptions,
+  cwd: string,
+  r: Pick<GuardRunRecord, "id" | "startedAt" | "files" | "spentUsd" | "exitCode" | "result">,
+  log: (line: string) => void,
+): void {
+  const env = opts.env ?? process.env;
+  const record: GuardRunRecord = {
+    ...r,
+    endedAt: new Date().toISOString(),
+    cwd,
+    branch: ciBranch(env, cwd),
+    program: programName(opts.command),
+    maxUsd: opts.maxUsd,
+  };
+  if (r.spentUsd > 0 || env.GITHUB_STEP_SUMMARY) appendRunLog(record, opts.deps?.runsLogPath);
+  if (writeJobSummary(record, env)) log("kerf guard: added this run to the GitHub Actions job summary.");
+}
+
 export async function runGuarded(opts: GuardRunOptions): Promise<GuardRunResult> {
   const log = opts.log ?? ((l: string) => process.stderr.write(l + "\n"));
   const cwd = opts.cwd ?? process.cwd();
@@ -145,6 +171,7 @@ export async function runGuarded(opts: GuardRunOptions): Promise<GuardRunResult>
   const blocking = pre.override ? undefined : pre.limits.find((l) => l.over);
   if (blocking) {
     log(`kerf guard: not started: ${describeLimit(blocking)}. Raise it with \`${blocking.raise}\`, or run \`kerf guard allow\` to allow 30 minutes.`);
+    finishRecord(opts, cwd, { id: randomUUID(), startedAt: new Date().toISOString(), files: {}, spentUsd: 0, exitCode: EXIT_LIMIT, result: "not started" }, log);
     return { exitCode: EXIT_LIMIT, spentUsd: 0, stoppedAtLimit: false, blockedBeforeStart: blocking, nativeBudgetFlag: false };
   }
 
@@ -207,11 +234,25 @@ export async function runGuarded(opts: GuardRunOptions): Promise<GuardRunResult>
   endRun(runPath);
 
   const atLimit = stopped || spent >= opts.maxUsd;
+  const finalCode = exitCode === EXIT_CANNOT_START ? exitCode : atLimit ? EXIT_LIMIT : exitCode;
+  finishRecord(
+    opts,
+    cwd,
+    {
+      id: state.id,
+      startedAt: state.startedAt,
+      files: runFileSpend(state, { ...deps, index }),
+      spentUsd: spent,
+      exitCode: finalCode,
+      result: exitCode === EXIT_CANNOT_START ? "could not start" : atLimit ? "stopped at limit" : "finished",
+    },
+    log,
+  );
   if (exitCode !== EXIT_CANNOT_START) {
     log(`kerf guard: run spent ${formatUsd(spent)} of ${formatUsd(opts.maxUsd)}${added ? " (also passed --max-budget-usd to claude)" : ""}.`);
   }
   return {
-    exitCode: exitCode === EXIT_CANNOT_START ? exitCode : atLimit ? EXIT_LIMIT : exitCode,
+    exitCode: finalCode,
     spentUsd: spent,
     stoppedAtLimit: atLimit,
     nativeBudgetFlag: added,

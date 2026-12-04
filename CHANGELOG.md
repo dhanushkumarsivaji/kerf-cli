@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Added: AI cost on cloud CI (`kerf guard` job summary)
+- On GitHub Actions (`GITHUB_STEP_SUMMARY` set), each `kerf guard` run appends a table to the job summary: program name only (never arguments), branch, limit, spend and result.
+- Finished runs are recorded in `~/.kerf/guard-runs.jsonl` with spend per transcript file. `kerf ci report` and `kerf ci gate` include them for the branch, skipping transcripts already in the database for that branch, so cloud runners no longer report $0 for agent work done there and nothing is counted twice.
+
 ### Added: cost per sub-agent
 - `kerf report --by agent`: the main session versus each sub-agent type, with the number of sub-agent runs. `kerf status <id>` adds a "Sub-agents: $X of $Y (N%) in K runs" line and a table per type; `--json` includes `subagents`.
 - The type comes from the `agentType` field of Claude Code's sub-agent metadata (`agent-*.meta.json`). It is not documented, so kerf reads only that field, cleans it, and labels runs `unknown type` when it is missing or unusable. Native-only sessions cannot be split and show as `(native, not split)`.

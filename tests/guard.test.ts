@@ -23,8 +23,13 @@ function fakeAgent(transcript: string, count: number, everyMs: number, code = 0)
   return [process.execPath, "-e", script];
 }
 
-function guardDeps(sb: Sandbox): ReturnType<Sandbox["deps"]> & { runsDir: string; overridePath: string } {
-  return { ...sb.deps(), runsDir: join(sb.root, "kerf", "runs"), overridePath: join(sb.root, "kerf", "override.json") };
+function guardDeps(sb: Sandbox): ReturnType<Sandbox["deps"]> & { runsDir: string; overridePath: string; runsLogPath: string } {
+  return {
+    ...sb.deps(),
+    runsDir: join(sb.root, "kerf", "runs"),
+    overridePath: join(sb.root, "kerf", "override.json"),
+    runsLogPath: join(sb.root, "kerf", "guard-runs.jsonl"),
+  };
 }
 
 function setup(): Sandbox {

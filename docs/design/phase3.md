@@ -16,7 +16,10 @@ Built in 4.0: `kerf report --by agent` and the sub-agent share in `kerf status <
 **How:** take the agent type from the `.meta.json` if it carries one (check its fields on real transcripts first), else from the parent's `Task`/`Agent` tool call (`subagent_type`). Add `kerf report --by agent` and a sub-agent line in `kerf status <id>`.
 **Effort:** about 1 day.
 
-## 3. Cost per pull request on cloud CI
+## 3. Cost per pull request on cloud CI: option B built
+
+Built in 4.0: `kerf guard` writes a GitHub Actions job summary and a run log; `kerf ci report` and `ci gate` include those runs without counting a transcript twice. Option A (git notes) is not built; see the 4.0 hand-off report for the recommendation. Original notes:
+
 
 **Problem:** CI runners do not have developers' transcripts, so `kerf ci report` shows $0 on GitHub-hosted runners.
 **Option B (build first):** headless runs on CI (`kerf guard --max … -- claude -p …`) already record their spend in a run file. Append a summary to `$GITHUB_STEP_SUMMARY` when it is set, and let `kerf ci report` include those runs. Note: the status line does not run under `claude -p`, so the price table is the live figure; Claude Code's own total only arrives in its final `--output-format json` result. About half a day.
