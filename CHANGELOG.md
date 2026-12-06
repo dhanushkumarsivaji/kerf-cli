@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased] - 4.0.0
 
+### Fixed: `kerf doctor` and the GitHub Action pointed at kerf 3
+- A session over $50 suggested `kerf efficiency`, which 4.0 removed. It now suggests `kerf status <session-id>`.
+- With a session that saved no transcript and a shell started inside Claude Code, the Transcripts "Fix:" line gave the same advice twice. It now gives the nested-shell fix once.
+- The GitHub Action `.github/actions/kerf-cost` defaults `kerf-version` to 4.0.0. A workflow that omits the input no longer installs 3.3.1.
+
 ### Fixed: MCP `kerf_budget_status` wrote to the database
 - It opened its own read-write connection (running migrations, and with a project path writing `usage_snapshots`) although the MCP server is documented as read-only. It now reads budgets through the server's read-only connection and spend from the spend index, so it shows the same figures as `kerf guard status`.
 - The test suite runs with a throwaway home folder, so no test can reach the real `~/.kerf` or `~/.claude`; one test had migrated the developer's real database. CLI tests also resolve symlinked temp folders (macOS `/var` → `/private/var`) the way Claude Code does.

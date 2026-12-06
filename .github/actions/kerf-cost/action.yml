@@ -24,7 +24,7 @@ inputs:
   kerf-version:
     description: "kerf-cli version to run. Pinned so a new release can never change your CI unannounced."
     required: false
-    default: "3.3.1"
+    default: "4.0.0"
 
 runs:
   using: "composite"
@@ -41,7 +41,7 @@ runs:
       run: |
         set -euo pipefail
         if ! [[ "$KERF_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "::error::kerf-version must be an exact version like 3.3.1 (got '$KERF_VERSION')"
+          echo "::error::kerf-version must be an exact version like 4.0.0 (got '$KERF_VERSION')"
           exit 1
         fi
         kerf() { npx -y "kerf-cli@${KERF_VERSION}" "$@"; }

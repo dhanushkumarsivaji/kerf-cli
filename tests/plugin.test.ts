@@ -25,6 +25,12 @@ describe("Claude Code plugin files (docs: code.claude.com/docs/en/plugins-refere
     expect(market.owner.name).toBeTruthy();
   });
 
+  it("the GitHub Action installs this package version unless kerf-version is set", () => {
+    const yml = readFileSync(join(ROOT, ".github/actions/kerf-cost/action.yml"), "utf-8");
+    const version = String(json(join(ROOT, "package.json")).version);
+    expect(yml).toMatch(new RegExp(`kerf-version:[\\s\\S]*?default: "${version}"`));
+  });
+
   it("hooks use exec form `node` + the launcher (works on Windows), under a top-level hooks key", () => {
     const hooks = json(join(PLUGIN, "hooks", "hooks.json")).hooks as Record<
       string,

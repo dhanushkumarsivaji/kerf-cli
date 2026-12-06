@@ -352,7 +352,7 @@ function runChecks(): Check[] {
           name: "Billing surprise check",
           status: "warn",
           message: `Session ${row.session_id.slice(0, 8)} cost $${row.total_cost_usd.toFixed(2)} in last 24h`,
-          fix: "kerf efficiency --expensive-sessions",
+          fix: expensiveSessionFix(row.session_id),
         });
       } else {
         checks.push({
@@ -468,11 +468,17 @@ export function repoRulesCheck(path: string | null, rules: RepoRules | null, ign
   };
 }
 
+/** What to run for a session that cost more than $50 in the last day. */
+export function expensiveSessionFix(sessionId: string): string {
+  return `kerf status ${sessionId}`;
+}
+
 /** The "Transcripts" doctor check (src/guard/transcriptWatch.ts). */
 export function transcriptsCheck(missing: MissingTranscript[], env: NodeJS.ProcessEnv, claudeDir: string): Check {
   const name = "Transcripts";
   const warnings: string[] = [];
   const fixes: string[] = [];
+  const nested = env.CLAUDE_CODE_CHILD_SESSION === "1" && !env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE;
   if (missing.length > 0) {
     const list = missing
       .map((m) => {
@@ -483,13 +489,14 @@ export function transcriptsCheck(missing: MissingTranscript[], env: NodeJS.Proce
     warnings.push(
       `${missing.length} session(s) in the last 7 days saved no transcript: ${list}. kerf counts them only by Claude Code's own figure, and only while kerf's status line runs`,
     );
-    fixes.push("start Claude Code from a normal terminal, not one opened from inside a Claude Code session, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1");
+    // The nested-shell fix below is the same advice, with the extra note about claude --resume.
+    if (!nested) fixes.push("start Claude Code from a normal terminal, not one opened from inside a Claude Code session, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1");
   }
   if (env.CLAUDE_CODE_SKIP_PROMPT_HISTORY === "1") {
     warnings.push("CLAUDE_CODE_SKIP_PROMPT_HISTORY=1 is set in this shell: Claude Code started here saves no transcripts");
     fixes.push("unset CLAUDE_CODE_SKIP_PROMPT_HISTORY");
   }
-  if (env.CLAUDE_CODE_CHILD_SESSION === "1" && !env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE) {
+  if (nested) {
     warnings.push(
       "this shell was started from inside a Claude Code session (CLAUDE_CODE_CHILD_SESSION=1): an interactive claude started here saves no transcript (claude -p and kerf guard runs are fine)",
     );

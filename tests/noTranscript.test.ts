@@ -12,7 +12,7 @@ import {
   recentMissingTranscripts,
 } from "../src/guard/transcriptWatch.js";
 import { claudeConfigDir } from "../src/core/paths.js";
-import { transcriptsCheck } from "../src/cli/commands/doctor.js";
+import { expensiveSessionFix, transcriptsCheck } from "../src/cli/commands/doctor.js";
 import { FORCED_PERSISTENCE_NOTICE, needsForcedPersistence, runGuarded } from "../src/guard/runner.js";
 import { nativeOnlySessions, saveNativeCost } from "../src/guard/nativeCost.js";
 import { evaluateGuard, nativeOnlySpend } from "../src/guard/limits.js";
@@ -145,6 +145,22 @@ describe("2. kerf doctor: Transcripts", () => {
     expect(child.message).toMatch(/started from inside a Claude Code session/);
     expect(child.fix).toMatch(/appears in claude --resume/);
     expect(transcriptsCheck([], { CLAUDE_CODE_CHILD_SESSION: "1", CLAUDE_CODE_FORCE_SESSION_PERSISTENCE: "1" }, claudeDir).status).toBe("ok");
+  });
+
+  it("a missing transcript in a nested shell gets the nested-shell fix once", () => {
+    const missing = [{ sessionId: "abcdef123456", transcriptPath: "x", projectPath: "/w/app", firstSeen: "", lastSeen: "", confirmedAt: "", nativeUsd: 1.5 }];
+    const c = transcriptsCheck(missing, { CLAUDE_CODE_CHILD_SESSION: "1" }, claudeDir);
+    expect(c.message).toMatch(/saved no transcript/);
+    expect(c.message).toMatch(/CHILD_SESSION/);
+    expect(c.fix).toBe("use a normal terminal, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 (the session then also appears in claude --resume)");
+    const both = transcriptsCheck(missing, { CLAUDE_CODE_CHILD_SESSION: "1", CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1" }, claudeDir);
+    expect(both.fix).toBe(
+      "unset CLAUDE_CODE_SKIP_PROMPT_HISTORY; or use a normal terminal, or set CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1 (the session then also appears in claude --resume)",
+    );
+  });
+
+  it("a session over $50 points at kerf status, not the removed efficiency command", () => {
+    expect(expensiveSessionFix("abcdef123456")).toBe("kerf status abcdef123456");
   });
 
   it("reports CLAUDE_CONFIG_DIR and CLAUDE_CODE_PROJECT_DIR_NAME", () => {

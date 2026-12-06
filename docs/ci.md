@@ -61,7 +61,10 @@ Exit codes: `0` = within limit, `1` = over limit, `2` = bad arguments.
   with:
     max-usd: "20"           # optional — fail the job if over $20
     comment-summary: "true" # append the report to the job summary
+    # kerf-version: "4.0.0"  # optional — this is the default
 ```
+
+With `kerf-version` omitted, the action installs kerf-cli 4.0.0. Set it to keep a workflow on an older release.
 
 ## Agent runs on a CI runner
 
