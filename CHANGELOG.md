@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.0.0] - 2026-12-06
 
+### Changed: requires Node 22 or newer
+- Node 20 is end of life, and better-sqlite3 12.10 no longer publishes Node 20 binaries. Installing on Windows failed because Node 20 cannot use the Visual Studio that current Windows images ship. Node 22 installs from a prebuilt binary.
+
 ### Fixed: `kerf doctor` and the GitHub Action pointed at kerf 3
 - A session over $50 suggested `kerf efficiency`, which 4.0 removed. It now suggests `kerf status <session-id>`.
 - With a session that saved no transcript and a shell started inside Claude Code, the Transcripts "Fix:" line gave the same advice twice. It now gives the nested-shell fix once.

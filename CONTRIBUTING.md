@@ -9,7 +9,7 @@ cd kerf-cli
 npm ci
 npm run lint && npm test && npm run build
 ```
-Node 20 or newer. CI runs on Linux, macOS and Windows with Node 20 and 22.
+Node 22 or newer. CI runs on Linux, macOS and Windows with Node 22.
 
 ## Making a change
 1. Open an issue first for anything larger than a bug fix, so we can agree on the approach.

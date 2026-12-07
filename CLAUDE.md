@@ -42,4 +42,4 @@ Published as `kerf-cli` on npm. Install globally (`npm install -g kerf-cli`); ho
 - npm prepublishOnly runs build
 - Two entries: dist/index.js (CLI) and dist/hook.js (fast hook/status line path; must not import commander or CLI commands)
 - `npm run test:bench` checks hook latency (< 100 ms over Node start-up)
-- Target: Node 20+
+- Target: Node 22+

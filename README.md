@@ -5,7 +5,7 @@
 [![npm version](https://img.shields.io/npm/v/kerf-cli)](https://www.npmjs.com/package/kerf-cli)
 [![CI](https://github.com/dhanushkumarsivaji/kerf-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/dhanushkumarsivaji/kerf-cli/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node 20+](https://img.shields.io/badge/node-20%2B-green.svg)]()
+[![Node 22+](https://img.shields.io/badge/node-22%2B-green.svg)]()
 
 kerf keeps AI coding agents within a budget and explains the bill. It reads the session logs Claude Code and Codex CLI already write, prices every message, blocks Claude Code's tool calls when a limit is reached, and shows live spend in Claude Code's status line. Everything runs on your machine: no account, no API key, and nothing about your usage leaves your computer.
 
@@ -21,7 +21,7 @@ kerf report --by project      # where the money went
 kerf doctor                   # if anything looks wrong
 ```
 
-You need Node.js 20 or newer. Install globally: Claude Code's hooks need a stable path, and the `npx` cache can be cleared at any time.
+You need Node.js 22 or newer. Install globally: Claude Code's hooks need a stable path, and the `npx` cache can be cleared at any time.
 
 ## The six commands
 
