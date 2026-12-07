@@ -47,7 +47,7 @@ kerf guard limits --daily 40                              # max $40 per day, all
 kerf guard limits --project 50 --period weekly            # $50 a week for this folder (--dir for another)
 kerf guard limits --clear project                         # or: session, daily, all
 kerf guard list                                           # every project budget
-kerf guard status                                         # what applies here, and how much is used
+kerf guard status                                         # what applies here, including a session cap with no session open
 kerf guard status --check                                 # same, exit 2 when a limit is reached (for scripts)
 kerf guard allow                                          # let tool calls through for 30 minutes
 kerf guard limits --ignore-repo-rules                     # ignore this repository's .kerf.json (only you)

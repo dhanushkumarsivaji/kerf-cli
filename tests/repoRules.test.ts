@@ -190,6 +190,13 @@ describe("limits: stricter only, labelled with the rules file", () => {
     expect(l).toMatchObject({ label: "weekly branch limit for main", spent: 3, limit: 15, rule: 'branches "main", weekly' });
   });
 
+  it("lists a session cap when no session is open", () => {
+    const sb = repo("dev");
+    writeFileSync(sb.configPath, JSON.stringify({ guard: { sessionMaxUsd: 20 } }));
+    const idle = evaluateGuard({ projectPath: sb.projectPath }, sb.deps()).limits.find((l) => l.scope === "session");
+    expect(idle).toMatchObject({ limit: 10, spent: 0, standing: true, over: false, origin: "repo rules", personalLimit: 20 });
+  });
+
   it("a repo session limit stricter than yours wins and says so; a looser one changes nothing", () => {
     const sb = repo("dev");
     writeFileSync(sb.configPath, JSON.stringify({ guard: { sessionMaxUsd: 20 } }));

@@ -24,7 +24,7 @@ import {
 } from "../../core/paths.js";
 import { recentMissingTranscripts, type MissingTranscript } from "../../guard/transcriptWatch.js";
 import { findRulesFile, ignoredEntry, readRules, summarizeRules, type IgnoredRules, type RepoRules } from "../../guard/repoRules.js";
-import { loadGuardConfig } from "../../guard/limits.js";
+import { configuredLimitLabels, loadGuardConfig } from "../../guard/limits.js";
 import type { PricingCacheFile } from "../../types/pricing.js";
 import {
   WARN_AGAIN_MS,
@@ -79,7 +79,7 @@ function runChecks(): Check[] {
       name: "Claude Code installed",
       status: "fail",
       message: `${CLAUDE_DIR} not found`,
-      fix: "Install Claude Code: https://docs.anthropic.com/claude/docs/claude-code",
+      fix: "Install Claude Code: https://code.claude.com/docs/en/setup",
     });
   }
 
@@ -366,33 +366,24 @@ function runChecks(): Check[] {
     }
   }
 
-  // 10. Budgets configured
+  // 10. Budgets configured: any limit counts (session, daily, project, repo rules).
   if (db) {
+    const labels = configuredLimitLabels(process.cwd());
+    const none: Check = {
+      name: "Budgets configured",
+      status: "warn",
+      message: "no limits set",
+      fix: "kerf guard limits --session <usd>, --daily <usd>, or --project <usd>",
+    };
     try {
-      const row = db
-        .prepare("SELECT COUNT(*) as c FROM budgets")
-        .get() as { c: number };
-      if (row.c === 0) {
-        checks.push({
-          name: "Budgets configured",
-          status: "warn",
-          message: "no budgets set",
-          fix: "kerf guard limits --project <usd> --period weekly",
-        });
-      } else {
-        checks.push({
-          name: "Budgets configured",
-          status: "ok",
-          message: `${row.c} budget(s) configured`,
-        });
-      }
+      db.prepare("SELECT COUNT(*) as c FROM budgets").get();
+      checks.push(labels.length === 0 ? none : { name: "Budgets configured", status: "ok", message: labels.join(", ") });
     } catch {
-      checks.push({
-        name: "Budgets configured",
-        status: "warn",
-        message: "budgets table not found",
-        fix: "kerf init",
-      });
+      checks.push(
+        labels.length > 0
+          ? { name: "Budgets configured", status: "ok", message: labels.join(", ") }
+          : { name: "Budgets configured", status: "warn", message: "budgets table not found", fix: "kerf init" },
+      );
     }
   }
 

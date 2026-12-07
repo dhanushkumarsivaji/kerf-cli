@@ -12,7 +12,7 @@ kerf guard status                                        # what applies here, an
 
 **Per run (headless).** `kerf guard --max <usd> -- <command>` runs the command, watches what it spends in Claude Code's transcripts, and stops it when the run reaches the limit. For `claude -p` it also passes Claude Code's own `--max-budget-usd` flag (turn off with `--no-native`). Claude Code documents that flag as an estimate that can overshoot, so kerf checks independently. When kerf's hooks are installed, Claude's tool calls are denied at the limit first, so the agent can stop cleanly before kerf has to end the process. On Windows the process tree is force-stopped, because Windows has no gentle stop signal for console programs.
 
-**Per session, per day and per project (interactive).** Set limits with `kerf guard limits` (or `kerf init --session/--daily/--project`); the PreToolUse hook, installed by `kerf init` when you set a limit, blocks tool calls once one is reached. The session limit includes sub-agents. The daily cap adds up all projects.
+**Per session, per day and per project (interactive).** Set limits with `kerf guard limits` (or `kerf init --session/--daily/--project`); the PreToolUse hook, installed by `kerf init` when you set a limit, blocks tool calls once one is reached. The session limit includes sub-agents. The daily cap adds up all projects. `kerf status` and `kerf guard status` list a session cap even when no Claude Code session is open (`Per session: $2.00 (applies to each Claude Code session)`). Spend against it is shown once a session is running.
 
 **When blocked** you see what was spent, the limit, and the command to raise it (Claude is told only that a limit was reached, not how to lift it; see below). To keep going without raising it:
 

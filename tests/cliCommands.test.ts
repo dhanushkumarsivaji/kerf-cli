@@ -184,6 +184,42 @@ describe("merged names stay as aliases with a one-line notice", () => {
   });
 });
 
+describe("a session limit is shown with no session running", () => {
+  it("status, guard status and doctor all list it; --check still exits 0 and stays silent", () => {
+    const h = makeHome();
+    const init = h.kerf(["init", "--session", "2"]);
+    expect(init.status).toBe(0);
+    expect(init.stdout).not.toMatch(/Recommended settings|MAX_THINKING_TOKENS|CLAUDE_AUTOCOMPACT|RTK|ccusage|cost intelligence/);
+
+    const status = h.kerf(["status"]);
+    expect(status.status).toBe(0);
+    expect(status.stdout).toMatch(/Per session: \$2\.00 \(applies to each Claude Code session\)/);
+    expect(status.stdout).not.toMatch(/None set/);
+    const statusJson = JSON.parse(h.kerf(["status", "--json"]).stdout) as {
+      limits: Array<{ scope: string; limit: number; standing?: boolean; spent: number }>;
+    };
+    expect(statusJson.limits.find((l) => l.scope === "session")).toMatchObject({ limit: 2, spent: 0, standing: true });
+
+    const guard = h.kerf(["guard", "status"]);
+    expect(guard.stdout).toMatch(/Per session: \$2\.00 \(applies to each Claude Code session\)/);
+    expect(guard.stdout).not.toMatch(/No limits apply/);
+    const guardJson = JSON.parse(h.kerf(["guard", "status", "--json"]).stdout) as {
+      limits: Array<{ scope: string; limit: number; standing?: boolean; over: boolean }>;
+    };
+    expect(guardJson.limits.find((l) => l.scope === "session")).toMatchObject({ limit: 2, standing: true, over: false });
+
+    const check = h.kerf(["guard", "status", "--check"]);
+    expect(check.status).toBe(0);
+    expect(check.stdout).toBe("");
+    expect(h.kerf(["budget", "check"]).stdout).toBe("");
+
+    const doctor = JSON.parse(h.kerf(["doctor", "--json"]).stdout) as {
+      checks: Array<{ name: string; status: string; message: string }>;
+    };
+    expect(doctor.checks.find((c) => c.name === "Budgets configured")).toMatchObject({ status: "ok", message: "session $2.00" });
+  });
+});
+
 describe("guard holds every limit", () => {
   it("project budget: set, list, show in status, clear", () => {
     const h = makeHome();
