@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.1] - 2026-12-06
+
+### Fixed: a session limit was enforced but not shown
+- `kerf status` and `kerf guard status` said no limits were set when the only limit was a per-session cap and no Claude Code session was open. They now list it (`Per session: $2.00 (applies to each Claude Code session)`), including in `--json`. The hook already blocked at that cap. `kerf guard status --check` still exits 0 and prints nothing in that case, so old `kerf budget check` hooks stay silent.
+- `kerf doctor`'s "Budgets configured" check warned "no budgets set" unless a project budget existed. It now passes when a session cap, a daily cap, a project budget or repo rules are set.
+- `kerf doctor` told you to install Claude Code from the old docs site. It now points at [the setup page](https://code.claude.com/docs/en/setup).
+
+### Removed: unverified settings advice from `kerf init`
+- `kerf init` no longer prints "Recommended settings" for `MAX_THINKING_TOKENS` and `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE`. Those values were carried over from kerf 3 and were not checked against Claude Code's docs.
+- It also no longer suggests installing RTK or says it will import ccusage history. Neither of those still happens.
+
 ## [4.0.0] - 2026-12-06
 
 ### Fixed: `npm publish` ran the tests a second time

@@ -89,6 +89,10 @@ export function projectBudgetStatus(dir: string): ReturnType<BudgetManager["chec
 
 export function printLimitLines(result: GuardResult): void {
   for (const l of result.limits) {
+    if (l.standing) {
+      console.log(`  Per session: ${formatUsd(l.limit)} (applies to each Claude Code session)${limitOriginNote(l)}`);
+      continue;
+    }
     const line = `  ${l.over ? "OVER" : "ok  "}  ${describeLimit(l)}${limitOriginNote(l)}`;
     console.log(l.over ? chalk.red(line) : l.percent >= result.warnAtPercent ? chalk.yellow(line) : line);
   }
@@ -125,15 +129,18 @@ export function repoLines(result: GuardResult): string[] {
 /**
  * `kerf guard status --check`: print the limits and return the exit code,
  * 0 under every limit (or none set), 2 at or over one. Prints nothing when no
- * limit is set, so kerf 3 hooks that call `kerf budget check` stay silent.
+ * measured limit is set, so kerf 3 hooks that call `kerf budget check` stay
+ * silent. A session cap with no session open is configured but not measured
+ * (`standing`), so it does not change this exit code or this silence.
  */
 export function checkLimits(dir: string, opts: { json?: boolean } = {}): number {
   const result = evaluateGuard({ projectPath: dir });
-  const over = result.limits.filter((l) => l.over);
+  const measured = result.limits.filter((l) => !l.standing);
+  const over = measured.filter((l) => l.over);
   if (opts.json) {
     console.log(JSON.stringify({ ...result, over: over.length > 0 }));
-  } else if (result.limits.length > 0) {
-    printLimitLines(result);
+  } else if (measured.length > 0) {
+    printLimitLines({ ...result, limits: measured });
     if (over.length > 0) console.log(chalk.dim(`  Raise a limit: ${over[0].raise}`));
   }
   return over.length > 0 ? EXIT_OVER_LIMIT : 0;
@@ -327,7 +334,7 @@ export function registerGuardCommand(program: Command): void {
         return;
       }
       if (result.limits.length === 0) {
-        console.log("  No limits apply here. Set one with kerf guard limits --project <usd> or --daily <usd>.");
+        console.log("  No limits apply here. Set one with kerf guard limits --session <usd>, --daily <usd> or --project <usd>.");
         for (const line of repoLines(result)) console.log(line);
         return;
       }

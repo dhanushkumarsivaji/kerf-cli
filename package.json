@@ -1,6 +1,6 @@
 {
   "name": "kerf-cli",
-  "version": "4.0.0",
+  "version": "4.0.1",
   "type": "module",
   "description": "Spend guardrail for AI coding agents: accurate costs, hard limits and live warnings for Claude Code, Codex CLI and more.",
   "bin": {

@@ -70,7 +70,7 @@ export function registerInitCommand(program: Command): void {
       }
       const settingLimits = limits.session !== undefined || limits.daily !== undefined || limits.project !== undefined;
       console.log(chalk.bold.cyan("\n  Welcome to kerf-cli!\n"));
-      console.log("  Setting up cost intelligence for Claude Code...\n");
+      console.log("  Setting up spend limits for Claude Code...\n");
 
       // Create ~/.kerf/ directory
       const kerfDir = join(homedir(), ".kerf");
@@ -89,21 +89,6 @@ export function registerInitCommand(program: Command): void {
           console.log(chalk.red(`  Failed to create database: ${err}`));
         }
       }
-
-      // Detect existing tools
-      try {
-        const { execSync } = await import("node:child_process");
-        try {
-          execSync("which rtk", { stdio: "ignore" });
-          console.log(chalk.green("  Detected RTK (command compression) -- kerf will show combined savings!"));
-        } catch {
-          console.log(chalk.dim("  Tip: Install RTK for 60-90% bash compression (brew install rtk-ai/tap/rtk)"));
-        }
-        try {
-          execSync("which ccusage", { stdio: "ignore" });
-          console.log(chalk.green("  Detected ccusage -- will import historical data"));
-        } catch { /* not installed */ }
-      } catch { /* ignore */ }
 
       // Let the Claude Code plugin find this install.
       try {
@@ -133,7 +118,7 @@ export function registerInitCommand(program: Command): void {
       // Install hooks
       if (opts.hooks !== false) {
         console.log("\n  Installing Claude Code hooks:");
-        console.log("    - Stop: shows a budget warning when you near or pass a limit");
+        console.log("    - Stop: shows a warning when you near or pass a limit");
         console.log("    - Notification: logs Claude Code notifications to ~/.kerf/session-log.jsonl");
         const enforce = Boolean(opts.enforceBudgets) || settingLimits;
         if (enforce) console.log("    - PreToolUse: blocks tool calls once a limit is reached");
@@ -178,15 +163,6 @@ export function registerInitCommand(program: Command): void {
       } else {
         console.log(chalk.dim("\n  No limits set yet. Add one with: kerf guard limits --daily <usd> (or --project, --session)"));
       }
-
-      console.log(chalk.bold("\n  Recommended settings for your setup:"));
-      console.log(chalk.dim('  Add to .claude/settings.json or ~/.claude/settings.json:'));
-      console.log(chalk.dim(JSON.stringify({
-        env: {
-          MAX_THINKING_TOKENS: "10000",
-          CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50",
-        },
-      }, null, 4).split("\n").map(l => "    " + l).join("\n")));
 
       console.log(chalk.bold.cyan("\n  Done. Check where you are any time with: kerf status\n"));
     });

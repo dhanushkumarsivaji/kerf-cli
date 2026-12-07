@@ -32,14 +32,12 @@ kerf publishes to npm automatically via GitHub Actions — no manual `npm publis
 
 **One-time setup:** create an npm Automation token at npmjs.com → Access Tokens, then add it as `NPM_TOKEN` in the GitHub repo's Settings → Secrets and variables → Actions.
 
-**To cut a release:**
+**To cut a release:** finish every commit first (version, changelog, workflow). The tag must point at that commit, because the workflow publishes the commit it checks out. Do not push more commits after the tag, and do not start the workflow by hand from a later commit: for 4.0.0 the tag was left one commit behind the build that was published.
 
 ```bash
-# 1. Update CHANGELOG.md, then bump the version (this also creates a git tag)
-npm version 4.0.0 -m "release: v%s"
-
-# 2. Push the commit and the tag
-git push && git push --tags
+# 1. CHANGELOG.md has ## [x.y.z], package.json is x.y.z, and that is HEAD
+git tag v4.0.1
+git push origin v4.0.1
 ```
 
-Pushing the tag (`v4.0.0`) triggers the workflow: lint → test → build → publish to npm → create GitHub Release with CHANGELOG notes. The workflow is idempotent — if that version is already on npm it skips rather than failing.
+Pushing the tag (`v4.0.1`) triggers the workflow: lint → test → build → stage on npm → create a GitHub Release from the CHANGELOG section whose heading starts with `## [x.y.z]`. The `NPM_TOKEN` can only stage, so the version is not installable until a maintainer approves it with 2FA (account → Staged Packages, or `npm stage approve`). The workflow skips a version that is already on npm.

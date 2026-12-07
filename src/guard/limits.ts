@@ -65,6 +65,13 @@ export interface LimitStatus {
   rule?: string;
   /** The user's own, looser limit for the same scope, if any. */
   personalLimit?: number;
+  /**
+   * The limit is configured, but nothing is being measured against it right
+   * now: a session cap with no Claude Code session open. `spent` is 0 and
+   * `over` is false. Status shows the cap; `guard status --check` does not
+   * treat it as a measured limit, so its exit code stays 0.
+   */
+  standing?: boolean;
 }
 
 export interface GuardConfig {
@@ -210,6 +217,31 @@ export function readProjectBudget(
   return row ? { amount: row.amount, period: row.period } : null;
 }
 
+/**
+ * Limits that are configured, whether or not a session is open. `kerf doctor`
+ * treats any of these as "budgets configured". A run limit (`kerf guard --max`)
+ * is left out: it exists only for that one run. Ignored or invalid repo rules
+ * are left out too: they do not apply.
+ */
+export function configuredLimitLabels(projectPath: string, deps: { configPath?: string; dbPath?: string } = {}): string[] {
+  const config = loadGuardConfig(deps.configPath);
+  const labels: string[] = [];
+  if (config.sessionMaxUsd !== undefined) labels.push(`session ${formatUsd(config.sessionMaxUsd)}`);
+  if (config.globalDailyMaxUsd !== undefined) labels.push(`daily cap ${formatUsd(config.globalDailyMaxUsd)}`);
+  const budgets = readBudgets(deps.dbPath);
+  if (budgets.length > 0) labels.push(`${budgets.length} project budget${budgets.length === 1 ? "" : "s"}`);
+  const rulesPath = findRulesFile(projectPath);
+  if (rulesPath && !ignoredEntry(config.ignoreRepoRules, rulesPath)) {
+    const rules = readRules(rulesPath);
+    const hasRule =
+      rules !== null &&
+      !rules.invalid &&
+      (rules.sessionUsd !== undefined || rules.dailyUsd !== undefined || rules.branches.length > 0 || rules.models.length > 0);
+    if (hasRule) labels.push("repo rules");
+  }
+  return labels;
+}
+
 /** Claude Code's transcript directory for a project (handles drive-letter case). */
 export function projectTranscriptDir(projectPath: string, projectsDir: string = CLAUDE_PROJECTS): string | null {
   const encoded = encodeClaudeProjectDir(projectPath);
@@ -343,16 +375,27 @@ export function evaluateGuard(ctx: GuardContext, deps: GuardDeps = {}): GuardRes
 
   const repoSession = active?.sessionUsd;
   const personalSession = config.sessionMaxUsd;
-  if ((personalSession !== undefined || repoSession !== undefined) && ctx.transcriptPath) {
-    const s = sessionSpend(ctx, index, deps.nativeDir);
+  if (personalSession !== undefined || repoSession !== undefined) {
     const fromRepo = repoSession !== undefined && (personalSession === undefined || repoSession < personalSession);
     const limit = fromRepo ? repoSession! : personalSession!;
-    limits.push({
-      ...status("session", "session limit", limit, s.spent, fromRepo ? repoRaise() : "kerf guard limits --session <usd>", s.source),
-      nativeUsd: s.nativeUsd,
-      tableUsd: s.tableUsd,
-      ...(fromRepo ? { origin: "repo rules" as const, rulesFile: repo!.path, rule: "limits.sessionUsd", personalLimit: personalSession } : {}),
-    });
+    const raise = fromRepo ? repoRaise() : "kerf guard limits --session <usd>";
+    const repoFields = fromRepo
+      ? { origin: "repo rules" as const, rulesFile: repo!.path, rule: "limits.sessionUsd", personalLimit: personalSession }
+      : {};
+    // No transcript means no session is open. The cap still applies to the next
+    // one, so status and guard status list it. The hook measures it once a
+    // session starts, because it always passes a transcript.
+    if (ctx.transcriptPath) {
+      const s = sessionSpend(ctx, index, deps.nativeDir);
+      limits.push({
+        ...status("session", "session limit", limit, s.spent, raise, s.source),
+        nativeUsd: s.nativeUsd,
+        tableUsd: s.tableUsd,
+        ...repoFields,
+      });
+    } else {
+      limits.push({ ...status("session", "session limit", limit, 0, raise), standing: true, ...repoFields });
+    }
   }
 
   // Repo rules: a daily limit for this repository, and caps per branch.
