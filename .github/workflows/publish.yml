@@ -28,6 +28,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # npm publish runs prepublishOnly, which only builds. The tests above are
+      # the gate: a second full run inside publish failed the hook benchmark.
 
       # For a tag push, make sure the tag matches package.json's version.
       - name: Verify tag matches package version

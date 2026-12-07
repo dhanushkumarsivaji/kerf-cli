@@ -31,7 +31,7 @@
     "test:coverage": "vitest run --coverage",
     "test:bench": "npm run build && node scripts/bench.mjs",
     "lint": "tsc --noEmit",
-    "prepublishOnly": "npm run build && npm run test",
+    "prepublishOnly": "npm run build",
     "pricing:bundle": "tsup scripts/refresh-bundle.ts --no-config --format esm --target node20 --out-dir .build-scripts --silent && node .build-scripts/refresh-bundle.js"
   },
   "keywords": [

@@ -287,13 +287,13 @@ describe.skipIf(!existsSync(HOOK_JS))("dist/hook.js benchmark", () => {
     writeFileSync(transcript, text);
     const input = JSON.stringify({ session_id: "s1", transcript_path: transcript, cwd: sb.projectPath });
 
-    const run = (args: string[]): { ms: number; stdout: string; status: number | null } => {
+    const run = (args: string[]): { ms: number; stdout: string; stderr: string; status: number | null } => {
       const t = performance.now();
       const r = spawnSync(process.execPath, args, { input, env, encoding: "utf-8" });
-      return { ms: performance.now() - t, stdout: r.stdout, status: r.status };
+      return { ms: performance.now() - t, stdout: r.stdout, stderr: r.stderr, status: r.status };
     };
     const cold = run([HOOK_JS, "pre-tool-use"]); // builds the spend index
-    expect(cold.status).toBe(0);
+    expect(cold.status, cold.stderr).toBe(0);
     expect(cold.stdout).toBe("");
 
     const result = interleavedOverhead(run, {

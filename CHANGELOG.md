@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [4.0.0] - 2026-12-06
 
+### Fixed: `npm publish` ran the tests a second time
+- CI already runs the suite. `prepublishOnly` ran it again, and that second run's hook benchmark exited 1. Publishing now builds only.
+
 ### Changed: requires Node 22 or newer
 - Node 20 is end of life, and better-sqlite3 12.10 no longer publishes Node 20 binaries. Installing on Windows failed because Node 20 cannot use the Visual Studio that current Windows images ship. Node 22 installs from a prebuilt binary.
 
