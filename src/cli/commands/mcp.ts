@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { startMcpServer } from "../../mcp/server.js";
+import { exitCli } from "../exit.js";
 
 export function registerMcpCommand(program: Command): void {
   program
@@ -15,7 +16,7 @@ export function registerMcpCommand(program: Command): void {
       } catch (err) {
         // Errors must go to stderr to avoid corrupting the stdio protocol stream.
         process.stderr.write(`kerf mcp failed to start: ${(err as Error).message}\n`);
-        process.exit(1);
+        exitCli(1);
       }
     });
 }

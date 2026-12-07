@@ -129,14 +129,22 @@ export class BudgetManager {
     return result.total;
   }
 
-  checkBudget(projectPath: string): BudgetStatus | null {
+  /**
+   * Budget status for a project. Pass `spent` (for example from the spend
+   * index) to skip the slow full JSONL sync; otherwise usage_snapshots is
+   * synced and summed.
+   */
+  checkBudget(projectPath: string, opts: { spent?: (period: BudgetPeriod) => number } = {}): BudgetStatus | null {
     const budgetConfig = this.getBudget(projectPath);
     if (!budgetConfig) return null;
 
-    // Sync latest JSONL data before checking
-    this.syncFromJsonl(projectPath);
-
-    const spent = this.getUsage(projectPath, budgetConfig.period);
+    let spent: number;
+    if (opts.spent) {
+      spent = opts.spent(budgetConfig.period);
+    } else {
+      this.syncFromJsonl(projectPath);
+      spent = this.getUsage(projectPath, budgetConfig.period);
+    }
     const remaining = Math.max(0, budgetConfig.amount - spent);
     const percentUsed = budgetConfig.amount > 0 ? (spent / budgetConfig.amount) * 100 : 0;
 
@@ -148,7 +156,7 @@ export class BudgetManager {
       spent,
       remaining,
       percentUsed,
-      isOverBudget: spent > budgetConfig.amount,
+      isOverBudget: spent >= budgetConfig.amount,
       period: budgetConfig.period,
       periodStart: periodStart.toISOString(),
       periodEnd: periodEnd.toISOString(),
@@ -190,7 +198,7 @@ export class BudgetManager {
   }
 }
 
-function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
+export function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
   switch (period) {
     case "daily":
       return dayjs().startOf("day");
@@ -201,7 +209,7 @@ function getPeriodStart(period: BudgetPeriod): dayjs.Dayjs {
   }
 }
 
-function getPeriodEnd(period: BudgetPeriod): dayjs.Dayjs {
+export function getPeriodEnd(period: BudgetPeriod): dayjs.Dayjs {
   switch (period) {
     case "daily":
       return dayjs().endOf("day");

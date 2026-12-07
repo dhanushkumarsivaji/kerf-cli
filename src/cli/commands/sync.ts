@@ -6,6 +6,7 @@ import { runMigrations } from "../../db/migrations.js";
 import { IngestService } from "../../core/ingest.js";
 import { getAdapters, getAllAdapterIds } from "../../adapters/registry.js";
 import type { ToolId } from "../../adapters/types.js";
+import { exitCli } from "../exit.js";
 
 export function registerSyncCommand(program: Command): void {
   program
@@ -21,7 +22,7 @@ export function registerSyncCommand(program: Command): void {
           console.error(
             chalk.red(`Unknown tool: ${opts.tool}. Known tools: ${valid.join(", ")}`),
           );
-          process.exit(1);
+          exitCli(1);
         }
         filter = [opts.tool as ToolId];
       }
@@ -58,12 +59,16 @@ export function registerSyncCommand(program: Command): void {
           totalNew += stats.newMessages;
         }
 
+        // Sessions with no transcript, known only by Claude Code's own figure (native).
+        const native = !filter || filter.includes("claude-code") ? ingest.ingestNativeOnly() : { upserted: 0, removed: 0 };
+        if (!filter || filter.includes("claude-code")) ingest.ingestOtelRequests();
+
         // Recompute daily summaries once after all adapters have ingested.
         ingest.recomputeDailySummaries();
         const durationMs = Date.now() - start;
 
         if (opts.json) {
-          console.log(JSON.stringify({ perTool, totalFiles, totalNew, durationMs }));
+          console.log(JSON.stringify({ perTool, totalFiles, totalNew, durationMs, nativeOnlySessions: native.upserted }));
         } else {
           if (adapters.length === 0) {
             spinner!.warn(
@@ -75,6 +80,13 @@ export function registerSyncCommand(program: Command): void {
                 `Synced ${totalFiles} files, ${totalNew} new messages in ${(durationMs / 1000).toFixed(1)}s`,
               ),
             );
+            if (native.upserted > 0) {
+              console.log(
+                chalk.yellow(
+                  `  ${native.upserted} Claude Code session(s) saved no transcript; counted by Claude Code's own figure (native). See kerf doctor.`,
+                ),
+              );
+            }
             for (const t of perTool) {
               console.log(
                 `  ${chalk.cyan(t.displayName.padEnd(13))} ${String(t.filesProcessed).padStart(4)} files, ${String(t.newMessages).padStart(6)} new messages`,
@@ -85,7 +97,7 @@ export function registerSyncCommand(program: Command): void {
       } catch (err) {
         if (spinner) spinner.fail("Sync failed");
         console.error(err);
-        process.exit(1);
+        exitCli(1);
       } finally {
         db.close();
       }

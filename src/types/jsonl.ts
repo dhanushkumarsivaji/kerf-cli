@@ -3,7 +3,14 @@ export interface MessageUsage {
   output_tokens: number;
   cache_creation_input_tokens: number;
   cache_read_input_tokens: number;
+  /** Portion of cache_creation_input_tokens written to the 1-hour cache. */
+  cache_creation_1h_input_tokens?: number;
 }
+
+/** Usage as it appears in raw JSONL (Claude Code adds a cache_creation split). */
+export type RawUsage = Partial<MessageUsage> & {
+  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
+};
 
 export interface RawJsonlMessage {
   type?: string;
@@ -11,16 +18,16 @@ export interface RawJsonlMessage {
     id?: string;
     role?: string;
     model?: string;
-    usage?: Partial<MessageUsage>;
+    usage?: RawUsage;
   };
-  usage?: Partial<MessageUsage>;
+  usage?: RawUsage;
   timestamp?: string;
   total_cost_usd?: number;
   /** Git branch the session was on (Claude Code records this per line) */
   gitBranch?: string;
   // streaming delta events
   delta?: {
-    usage?: Partial<MessageUsage>;
+    usage?: RawUsage;
   };
 }
 
@@ -33,6 +40,10 @@ export interface ParsedMessage {
   totalCostUsd: number | null;
   /** Git branch this message was recorded on, if the tool reports it. */
   gitBranch?: string | null;
+  /** Sub-agent run that produced this message (Claude Code sub-agents); absent for the main session. */
+  agentId?: string | null;
+  /** Sub-agent type, best effort (see src/core/subagents.ts). */
+  agentType?: string | null;
 }
 
 export interface SessionData {

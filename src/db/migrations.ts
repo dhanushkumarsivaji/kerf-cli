@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { IngestService } from "../core/ingest.js";
 
 interface Migration {
   version: number;
@@ -136,9 +137,52 @@ const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    description: "Cost source: 'price table' (from tokens) or 'native' (Claude Code's own figure, sessions with no transcript)",
+    up(db) {
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN cost_source TEXT NOT NULL DEFAULT 'price table';
+        ALTER TABLE sessions_meta ADD COLUMN cost_source TEXT NOT NULL DEFAULT 'price table';
+      `);
+    },
+  },
+  {
+    version: 6,
+    description: "Sub-agents: agent_id and agent_type on messages; fix sub-agent rows imported as their own sessions",
+    up(db) {
+      backupBeforeRepair(db, 6);
+      db.exec(`
+        ALTER TABLE messages ADD COLUMN agent_id TEXT;
+        ALTER TABLE messages ADD COLUMN agent_type TEXT;
+        CREATE INDEX IF NOT EXISTS idx_messages_agent ON messages(agent_type);
+      `);
+      // Only touch existing rows when some were imported the old way (sub-agent files as sessions).
+      const toRepair = db
+        .prepare("SELECT 1 FROM messages WHERE source_file LIKE '%/subagents/%.jsonl' OR source_file LIKE '%\\subagents\\%.jsonl' LIMIT 1")
+        .get();
+      if (toRepair) new IngestService(db).repairSubagentRows();
+    },
+  },
 ];
 
-export function runMigrations(db: Database.Database): void {
+/**
+ * Copy a file-backed database before a migration that changes existing rows.
+ * Uses VACUUM INTO (a consistent copy, WAL included) to <db>.pre-v<N>-<time>.bak.
+ * Skipped for in-memory and empty databases.
+ */
+export function backupBeforeRepair(db: Database.Database, version: number): string | null {
+  if (!db.name || db.name === ":memory:" || db.memory) return null;
+  const hasMessages = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
+  if (!hasMessages || !db.prepare("SELECT 1 FROM messages LIMIT 1").get()) return null;
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
+  const target = `${db.name}.pre-v${version}-${stamp}.bak`;
+  db.exec(`VACUUM INTO '${target.replace(/'/g, "''")}'`);
+  return target;
+}
+
+/** Apply pending migrations (all, or up to and including `upTo` — tests use that to build old databases). */
+export function runMigrations(db: Database.Database, upTo?: number): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -154,6 +198,7 @@ export function runMigrations(db: Database.Database): void {
   );
 
   for (const migration of migrations) {
+    if (upTo !== undefined && migration.version > upTo) break;
     if (!applied.has(migration.version)) {
       migration.up(db);
       db.prepare("INSERT INTO schema_migrations (version) VALUES (?)").run(migration.version);

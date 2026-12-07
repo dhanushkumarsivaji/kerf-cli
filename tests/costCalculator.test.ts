@@ -32,14 +32,16 @@ describe("resolveModelPricing", () => {
     expect(pricing.output).toBe(15);
   });
 
-  it("resolves aliases", () => {
-    const pricing = resolveModelPricing("sonnet");
-    expect(pricing.input).toBe(3);
+  it("resolves aliases to the current models", () => {
+    expect(resolveModelPricing("sonnet")).toBe(MODEL_PRICING["claude-sonnet-5-5"]);
+    expect(resolveModelPricing("opus")).toBe(MODEL_PRICING["claude-opus-5-5"]);
+    expect(resolveModelPricing("haiku")).toBe(MODEL_PRICING["claude-haiku-5-5"]);
   });
 
-  it("defaults to sonnet for unknown models", () => {
-    const pricing = resolveModelPricing("unknown-model");
-    expect(pricing.input).toBe(3);
+  it("prices unknown models at $0 and flags them instead of using Sonnet", () => {
+    const pricing = resolveModelPricing("totally-new-model");
+    expect(pricing.unknown).toBe(true);
+    expect(pricing.input).toBe(0);
   });
 });
 
@@ -75,10 +77,10 @@ describe("calculateMessageCost", () => {
   });
 
   it("calculates haiku pricing correctly", () => {
-    const msg = makeMessage({ model: "claude-haiku-4-20250514" });
+    const msg = makeMessage({ model: "claude-haiku-4-5-20251001" });
     const cost = calculateMessageCost(msg);
-    // input: 10000 * 0.8 / 1M = 0.008
-    expect(cost.inputCost).toBeCloseTo(0.008, 6);
+    // input: 10000 * 1 / 1M = 0.01
+    expect(cost.inputCost).toBeCloseTo(0.01, 6);
   });
 });
 

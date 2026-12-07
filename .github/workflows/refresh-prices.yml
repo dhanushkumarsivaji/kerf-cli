@@ -1,0 +1,65 @@
+name: Refresh prices
+
+# Weekly: update the bundled src/pricing/prices.json from LiteLLM's public price
+# list (known models only) and open or update a pull request for a human to
+# check against the providers' official pricing pages.
+#
+# Needs the repository setting "Allow GitHub Actions to create and approve pull
+# requests" (Settings > Actions > General). Pull requests opened with
+# GITHUB_TOKEN do not start other workflows, so this job runs lint, tests and
+# build itself before opening the PR.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: refresh-prices
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Update bundled prices
+        run: npm run pricing:bundle -- --report "$RUNNER_TEMP/report.md"
+
+      - name: Verify
+        run: npm run lint && npm test && npm run build
+
+      - name: Open or update pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- src/pricing/prices.json; then
+            echo "No price changes."
+            exit 0
+          fi
+          branch=chore/refresh-prices
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch"
+          git add src/pricing/prices.json
+          git commit -m "chore(pricing): refresh bundled prices from LiteLLM"
+          git push --force origin "$branch"
+          if gh pr view "$branch" --json state --jq .state 2>/dev/null | grep -q OPEN; then
+            gh pr edit "$branch" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh pr create --base "$BASE_BRANCH" --head "$branch" \
+              --title "chore(pricing): weekly price refresh" --body-file "$RUNNER_TEMP/report.md"
+          fi

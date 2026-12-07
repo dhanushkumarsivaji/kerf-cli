@@ -1,9 +1,10 @@
 import type Database from "better-sqlite3";
-import { checkReadOnlySql } from "../core/sqlGuard.js";
-import { analyzeModelDistribution } from "../core/efficiencyAnalyzer.js";
-import { analyzeCrossTool } from "../core/crossToolAnalyzer.js";
+import { prepareReadOnly } from "../core/sqlGuard.js";
 import { forecastSpend } from "../core/forecaster.js";
-import { BudgetManager } from "../core/budgetManager.js";
+import { getPeriodEnd, getPeriodStart } from "../core/budgetManager.js";
+import { samePath } from "../core/paths.js";
+import { projectSpend, type BudgetPeriod, type GuardDeps } from "../guard/limits.js";
+import type { BudgetStatus } from "../types/config.js";
 
 /** JSON-Schema definitions advertised to MCP clients (ListTools). */
 export const MCP_TOOLS = [
@@ -37,18 +38,6 @@ export const MCP_TOOLS = [
         sql: { type: "string", description: "A read-only SELECT query" },
       },
       required: ["sql"],
-    },
-  },
-  {
-    name: "kerf_efficiency",
-    description:
-      "Model-usage efficiency report plus cross-tool/cross-model optimization recommendations (estimated savings).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        period: { type: "string", enum: ["today", "week", "month", "all"] },
-        tool: { type: "string", description: "Filter to a tool id" },
-      },
     },
   },
   {
@@ -156,32 +145,13 @@ function query(db: Database.Database, args: { sql?: string }): unknown {
   if (typeof sql !== "string" || sql.trim() === "") {
     throw new Error("kerf_query requires a non-empty 'sql' string.");
   }
-  const guard = checkReadOnlySql(sql);
-  if (!guard.ok) {
-    throw new Error(
-      `kerf_query is read-only. Rejected statement: ${guard.rejected}`,
-    );
-  }
-  const stmt = db.prepare(sql);
+  const stmt = prepareReadOnly(db, sql, "kerf_query");
   const allRows = stmt.all() as Record<string, unknown>[];
   const truncated = allRows.length > MAX_QUERY_ROWS;
   const rows = truncated ? allRows.slice(0, MAX_QUERY_ROWS) : allRows;
   const columns =
     rows.length > 0 ? Object.keys(rows[0]!) : (stmt.columns?.().map((c) => c.name) ?? []);
   return { columns, rowCount: allRows.length, truncated, rows };
-}
-
-function efficiency(
-  db: Database.Database,
-  args: { period?: string; tool?: string },
-): unknown {
-  const period = args.period ?? "month";
-  if (!VALID_PERIODS.includes(period as never)) {
-    throw new Error(`Invalid period: ${period}. Use today|week|month|all.`);
-  }
-  const report = analyzeModelDistribution(db, period, undefined, args.tool);
-  const crossToolRecommendations = analyzeCrossTool(db);
-  return { report, crossToolRecommendations };
 }
 
 function forecast(db: Database.Database, args: { period?: string }): unknown {
@@ -192,17 +162,53 @@ function forecast(db: Database.Database, args: { period?: string }): unknown {
   return forecastSpend(db, period);
 }
 
-function budgetStatus(args: { project?: string }): unknown {
-  const manager = new BudgetManager();
-  try {
-    if (args.project) {
-      const status = manager.checkBudget(args.project);
-      return { project: args.project, status };
-    }
-    return { projects: manager.listProjects() };
-  } finally {
-    manager.close();
+interface ProjectBudgetRow {
+  name: string;
+  path: string;
+  amount: number | null;
+  period: BudgetPeriod | null;
+}
+
+/**
+ * Budgets come from the server's read-only connection and spend from the
+ * spend index (the numbers `kerf guard status` shows), so this tool never
+ * writes to the database.
+ */
+function budgetStatus(db: Database.Database, args: { project?: string }, deps: GuardDeps): unknown {
+  const rows = db
+    .prepare(
+      `SELECT p.name AS name, p.path AS path, b.amount_usd AS amount, b.period AS period
+       FROM projects p LEFT JOIN budgets b ON b.project_id = p.id
+       ORDER BY p.name, b.created_at DESC`,
+    )
+    .all() as ProjectBudgetRow[];
+  if (args.project) {
+    const row = rows.find((r) => r.amount !== null && r.period !== null && samePath(r.path, args.project!));
+    return { project: args.project, status: row ? statusFor(row.path, row.amount!, row.period!, deps) : null };
   }
+  return {
+    projects: rows.map((r) => ({
+      name: r.name,
+      path: r.path,
+      budget: r.amount,
+      period: r.period,
+      spent: r.period ? projectSpend(r.path, r.period, deps) : 0,
+    })),
+  };
+}
+
+function statusFor(path: string, budget: number, period: BudgetPeriod, deps: GuardDeps): BudgetStatus {
+  const spent = projectSpend(path, period, deps);
+  return {
+    budget,
+    spent,
+    remaining: Math.max(0, budget - spent),
+    percentUsed: budget > 0 ? (spent / budget) * 100 : 0,
+    isOverBudget: spent >= budget,
+    period,
+    periodStart: getPeriodStart(period).toISOString(),
+    periodEnd: getPeriodEnd(period).toISOString(),
+  };
 }
 
 /**
@@ -213,18 +219,17 @@ export function runTool(
   db: Database.Database,
   name: string,
   args: Record<string, unknown> = {},
+  deps: GuardDeps = {},
 ): unknown {
   switch (name) {
     case "kerf_summary":
       return summary(db, args);
     case "kerf_query":
       return query(db, args);
-    case "kerf_efficiency":
-      return efficiency(db, args);
     case "kerf_forecast":
       return forecast(db, args);
     case "kerf_budget_status":
-      return budgetStatus(args);
+      return budgetStatus(db, args, deps);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

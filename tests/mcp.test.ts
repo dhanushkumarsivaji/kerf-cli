@@ -5,6 +5,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { runMigrations } from "../src/db/migrations.js";
 import { MCP_TOOLS, runTool } from "../src/mcp/tools.js";
 import { createMcpServer } from "../src/mcp/server.js";
+import { openReadOnlyDatabase } from "../src/core/sqlGuard.js";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname } from "node:path";
+import { assistantLine, makeSandbox } from "./helpers/transcripts.js";
 
 let msgN = 0;
 function seed(db: Database.Database, opts: { tool?: string; model?: string; cost: number; input?: number; output?: number }): void {
@@ -85,12 +89,9 @@ describe("runTool", () => {
     expect(() => runTool(db, "kerf_query", { sql: "  " })).toThrow();
   });
 
-  it("kerf_efficiency returns a report", () => {
-    seed(db, { model: "claude-opus-4-20250514", cost: 10 });
-    const res = runTool(db, "kerf_efficiency", { period: "all" }) as any;
-    expect(res.report).toBeDefined();
-    expect(res.report.totalCostUsd).toBeCloseTo(10, 5);
-    expect(Array.isArray(res.crossToolRecommendations)).toBe(true);
+  it("kerf_efficiency was removed in 4.0", () => {
+    expect(MCP_TOOLS.map((t) => t.name)).not.toContain("kerf_efficiency");
+    expect(() => runTool(db, "kerf_efficiency", {})).toThrow(/unknown tool/i);
   });
 
   it("kerf_forecast returns a projection", () => {
@@ -103,6 +104,40 @@ describe("runTool", () => {
   it("throws on unknown tool and invalid period", () => {
     expect(() => runTool(db, "nope", {})).toThrow(/unknown tool/i);
     expect(() => runTool(db, "kerf_summary", { period: "decade" })).toThrow(/invalid period/i);
+  });
+});
+
+describe("kerf_budget_status", () => {
+  it("reports guard spend from the read-only connection and leaves the database untouched", () => {
+    const sb = makeSandbox();
+    sb.setBudget(10, "weekly");
+    sb.append(sb.transcript("s1"), assistantLine("m1")); // $3
+    const before = { bytes: readFileSync(sb.dbPath), files: readdirSync(dirname(sb.dbPath)).sort() };
+
+    const ro = openReadOnlyDatabase(sb.dbPath);
+    const one = runTool(ro, "kerf_budget_status", { project: sb.projectPath }, sb.deps()) as any;
+    const all = runTool(ro, "kerf_budget_status", {}, sb.deps()) as any;
+    ro.close();
+
+    expect(one.status).toMatchObject({ budget: 10, period: "weekly", isOverBudget: false });
+    expect(one.status.spent).toBeCloseTo(3, 9);
+    expect(one.status.percentUsed).toBeCloseTo(30, 9);
+    expect(all.projects).toHaveLength(1);
+    expect(all.projects[0]).toMatchObject({ path: sb.projectPath, budget: 10, period: "weekly" });
+    expect(all.projects[0].spent).toBeCloseTo(3, 9);
+    expect(readFileSync(sb.dbPath).equals(before.bytes)).toBe(true);
+    // A reader of a WAL database leaves -shm and an empty -wal behind; anything else (a .bak) means a write.
+    const after = readdirSync(dirname(sb.dbPath)).filter((f) => !before.files.includes(f));
+    expect(after.filter((f) => !/^kerf\.db-(shm|wal)$/.test(f))).toEqual([]);
+    if (after.includes("kerf.db-wal")) expect(statSync(`${sb.dbPath}-wal`).size).toBe(0);
+  });
+
+  it("a project without a budget has status null", () => {
+    const sb = makeSandbox();
+    sb.setBudget(10);
+    const ro = openReadOnlyDatabase(sb.dbPath);
+    expect(runTool(ro, "kerf_budget_status", { project: "/elsewhere" }, sb.deps())).toEqual({ project: "/elsewhere", status: null });
+    ro.close();
   });
 });
 

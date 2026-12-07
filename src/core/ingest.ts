@@ -1,5 +1,14 @@
 import type Database from "better-sqlite3";
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import { listNativeCosts } from "../guard/nativeCost.js";
+import { UNKNOWN_AGENT_TYPE, readAgentType, subagentFileInfo } from "./subagents.js";
+import { decodeProjectPath } from "./parser.js";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { KERF_OTEL_REQUESTS } from "./paths.js";
 import { calculateMessageCost } from "./costCalculator.js";
+import { isKnownModel } from "../pricing/registry.js";
 import { getAdapters } from "../adapters/registry.js";
 import type { IngestAdapter, AdapterSessionFile, ToolId } from "../adapters/types.js";
 import type { ParsedSession } from "../types/jsonl.js";
@@ -38,18 +47,19 @@ export class IngestService {
       INSERT OR IGNORE INTO messages (
         message_id, session_id, project_path, model, timestamp,
         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-        cost_usd, source_file, tool, git_branch
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        cost_usd, source_file, tool, git_branch, agent_id, agent_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.upsertSessionMeta = db.prepare(`
       INSERT INTO sessions_meta (
         session_id, project_path, first_message_at, last_message_at,
         message_count, total_input_tokens, total_output_tokens,
-        total_cache_read, total_cache_creation, total_cost_usd, models, tool, last_synced_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+        total_cache_read, total_cache_creation, total_cost_usd, models, tool, cost_source, last_synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
       ON CONFLICT(session_id) DO UPDATE SET
         project_path = excluded.project_path,
+        cost_source = excluded.cost_source,
         first_message_at = excluded.first_message_at,
         last_message_at = excluded.last_message_at,
         message_count = excluded.message_count,
@@ -89,7 +99,8 @@ export class IngestService {
         SUM(cost_usd) as total_cost_usd,
         json_group_array(DISTINCT model) as models,
         project_path,
-        tool
+        tool,
+        CASE WHEN MAX(cost_source = 'native') = 1 THEN 'native' ELSE 'price table' END as cost_source
       FROM messages
       WHERE session_id = ?
       GROUP BY session_id
@@ -167,6 +178,8 @@ export class IngestService {
           sourceFile,
           tool,
           msg.gitBranch ?? null,
+          msg.agentId ?? null,
+          msg.agentId ? (msg.agentType ?? UNKNOWN_AGENT_TYPE) : null,
         );
         if (result.changes > 0) inserted++;
       }
@@ -174,8 +187,13 @@ export class IngestService {
     });
 
     const newMessages = insertAll();
+    this.refreshSessionMeta(session.sessionId);
+    return newMessages;
+  }
 
-    const agg = this.getSessionAggregate.get(session.sessionId) as
+  /** Recompute a session's sessions_meta row from its messages. */
+  private refreshSessionMeta(sessionId: string): void {
+    const agg = this.getSessionAggregate.get(sessionId) as
       | {
           first_message_at: string;
           last_message_at: string;
@@ -188,12 +206,13 @@ export class IngestService {
           models: string;
           project_path: string;
           tool: string;
+          cost_source: string;
         }
       | undefined;
 
     if (agg) {
       this.upsertSessionMeta.run(
-        session.sessionId,
+        sessionId,
         agg.project_path,
         agg.first_message_at,
         agg.last_message_at,
@@ -205,10 +224,70 @@ export class IngestService {
         agg.total_cost_usd,
         agg.models,
         agg.tool,
+        agg.cost_source,
       );
+    } else {
+      this.db.prepare(`DELETE FROM sessions_meta WHERE session_id = ?`).run(sessionId);
     }
+  }
 
-    return newMessages;
+  /**
+   * Re-price messages that were stored at $0 because their model had no known
+   * price at ingest time (for example after `kerf pricing update`). Only rows
+   * with tokens and a now-known model are touched; session and daily totals
+   * are recomputed for the affected sessions and dates.
+   */
+  repriceUnpriced(): { messages: number; sessions: number } {
+    const rows = this.db
+      .prepare(
+        `SELECT id, session_id, model, timestamp, input_tokens, output_tokens,
+                cache_read_tokens, cache_creation_tokens
+         FROM messages
+         WHERE cost_usd = 0
+           AND (input_tokens + output_tokens + cache_read_tokens + cache_creation_tokens) > 0`,
+      )
+      .all() as Array<{
+      id: number;
+      session_id: string;
+      model: string;
+      timestamp: string;
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      cache_creation_tokens: number;
+    }>;
+    const update = this.db.prepare(`UPDATE messages SET cost_usd = ? WHERE id = ?`);
+    const sessions = new Set<string>();
+    let earliest: string | null = null;
+    let count = 0;
+    const run = this.db.transaction(() => {
+      for (const r of rows) {
+        if (!isKnownModel(r.model)) continue;
+        const cost = calculateMessageCost({
+          id: String(r.id),
+          sessionId: r.session_id,
+          model: r.model,
+          timestamp: r.timestamp,
+          totalCostUsd: null,
+          usage: {
+            input_tokens: r.input_tokens,
+            output_tokens: r.output_tokens,
+            cache_read_input_tokens: r.cache_read_tokens,
+            cache_creation_input_tokens: r.cache_creation_tokens,
+          },
+        }).totalCost;
+        if (cost <= 0) continue;
+        update.run(cost, r.id);
+        sessions.add(r.session_id);
+        const day = r.timestamp.slice(0, 10);
+        if (earliest === null || day < earliest) earliest = day;
+        count++;
+      }
+      for (const id of sessions) this.refreshSessionMeta(id);
+    });
+    run();
+    if (earliest !== null) this.recomputeDailySummaries(earliest);
+    return { messages: count, sessions: sessions.size };
   }
 
   /**
@@ -244,6 +323,12 @@ export class IngestService {
       totalNew += otel.newMessages;
     }
 
+    // Sessions with no transcript, known only by Claude Code's own figure.
+    if (!toolFilter || toolFilter.includes("claude-code")) {
+      this.ingestNativeOnly();
+      this.ingestOtelRequests();
+    }
+
     // Recompute daily summaries for the last 7 days
     this.recomputeDailySummaries();
 
@@ -252,6 +337,189 @@ export class IngestService {
       newMessages: totalNew,
       durationMs: Date.now() - start,
     };
+  }
+
+  /**
+   * Sessions known only by Claude Code's own cost figure (saved by kerf's status
+   * line in ~/.kerf/native/). Rule: the native figure counts only while no
+   * transcript exists for the session. Each such session is one row with
+   * message_id "native:<session>" and cost_source "native", updated as the
+   * figure grows. As soon as the transcript exists, that row is deleted and
+   * the transcript's messages (ingested by the adapter) replace it, so a
+   * session is never counted twice. Returns rows written and removed.
+   */
+  ingestNativeOnly(nativeDir?: string): { upserted: number; removed: number } {
+    const all = listNativeCosts(nativeDir);
+    const upsert = this.db.prepare(`
+      INSERT INTO messages (
+        message_id, session_id, project_path, model, timestamp, cost_usd, source_file, tool, cost_source
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'claude-code', 'native')
+      ON CONFLICT(message_id, session_id) DO UPDATE SET
+        cost_usd = excluded.cost_usd, timestamp = excluded.timestamp, model = excluded.model,
+        project_path = excluded.project_path, source_file = excluded.source_file
+    `);
+    const remove = this.db.prepare(`DELETE FROM messages WHERE message_id = ? AND session_id = ? AND cost_source = 'native'`);
+    let upserted = 0;
+    let removed = 0;
+    const touched = new Set<string>();
+    let earliest: string | null = null;
+    const run = this.db.transaction(() => {
+      const hasOtel = this.db.prepare(`SELECT 1 FROM messages WHERE session_id = ? AND message_id LIKE 'otel:%' LIMIT 1`);
+    for (const n of all) {
+        const id = `native:${n.sessionId}`;
+        const day = n.at.slice(0, 10);
+        // The transcript replaces the native figure; per-request OpenTelemetry figures do too.
+        if (existsSync(n.transcriptPath) || hasOtel.get(n.sessionId)) {
+          if (remove.run(id, n.sessionId).changes > 0) {
+            removed++;
+            touched.add(n.sessionId);
+            if (!earliest || day < earliest) earliest = day;
+          }
+          continue;
+        }
+        upsert.run(id, n.sessionId, n.projectPath ?? dirname(n.transcriptPath), n.model ?? "unknown", n.at, n.usd, n.file);
+        upserted++;
+        touched.add(n.sessionId);
+        if (!earliest || day < earliest) earliest = day;
+      }
+    });
+    run();
+    for (const s of touched) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { upserted, removed };
+  }
+
+  /**
+   * Migration 6 repair: before 4.0, `kerf sync` imported each Claude Code
+   * sub-agent transcript as a session of its own (session id "agent-…", project
+   * decoded from the folder name "subagents"). Fix those rows in place, from
+   * the source file path alone, so it works even when the transcripts are gone:
+   * parent session id, the parent's project (as already recorded, else decoded
+   * from the project folder), agent_id, and agent_type from the metadata file
+   * when it still exists (else "unknown type"). Message costs are untouched, so
+   * every total stays the same. Safe to run again (rows already fixed are
+   * skipped). Returns how many rows were moved.
+   */
+  repairSubagentRows(): { rows: number; sessions: number } {
+    const files = this.db
+      .prepare(
+        `SELECT DISTINCT source_file FROM messages
+         WHERE agent_id IS NULL AND (source_file LIKE '%/subagents/%.jsonl' OR source_file LIKE '%\\subagents\\%.jsonl')`,
+      )
+      .all() as Array<{ source_file: string }>;
+    const parentProject = this.db.prepare(
+      `SELECT project_path FROM messages WHERE session_id = ? AND agent_id IS NULL AND source_file NOT LIKE '%subagents%' LIMIT 1`,
+    );
+    const move = this.db.prepare(
+      `UPDATE OR IGNORE messages SET session_id = ?, project_path = ?, agent_id = ?, agent_type = ?
+       WHERE source_file = ? AND agent_id IS NULL`,
+    );
+    // A row left behind by OR IGNORE duplicates one the parent already has: same message id.
+    const dropDuplicates = this.db.prepare(
+      `DELETE FROM messages WHERE source_file = ? AND agent_id IS NULL
+         AND message_id IN (SELECT message_id FROM messages WHERE session_id = ?)`,
+    );
+    const oldSessions = new Set<string>();
+    const parents = new Set<string>();
+    let rows = 0;
+    let earliest: string | null = null;
+    const run = this.db.transaction(() => {
+      for (const { source_file } of files) {
+        const sub = subagentFileInfo(source_file);
+        if (!sub) continue;
+        const project =
+          (parentProject.get(sub.parentSessionId) as { project_path: string } | undefined)?.project_path ??
+          decodeProjectPath(sub.projectDirName);
+        const day = (this.db.prepare(`SELECT MIN(date(timestamp)) AS d FROM messages WHERE source_file = ?`).get(source_file) as { d: string | null }).d;
+        if (day && (!earliest || day < earliest)) earliest = day;
+        for (const r of this.db.prepare(`SELECT DISTINCT session_id FROM messages WHERE source_file = ? AND agent_id IS NULL`).all(source_file) as Array<{ session_id: string }>) {
+          oldSessions.add(r.session_id);
+        }
+        rows += move.run(sub.parentSessionId, project, sub.agentId, readAgentType(source_file), source_file).changes;
+        dropDuplicates.run(source_file, sub.parentSessionId);
+        parents.add(sub.parentSessionId);
+      }
+    });
+    run();
+    for (const s of oldSessions) if (!parents.has(s)) this.refreshSessionMeta(s);
+    for (const s of parents) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { rows, sessions: parents.size };
+  }
+
+  /**
+   * Claude Code api_request events received by `kerf monitor --otel`
+   * (src/otel/receiver.ts). Same rule as the status line's native figure: they
+   * count only for sessions with no transcript in the database. Per-request
+   * events replace that session's single native figure; once a transcript is
+   * ingested, its rows replace the events. So a session is never counted twice.
+   */
+  ingestOtelRequests(path: string = KERF_OTEL_REQUESTS): { inserted: number; removed: number } {
+    let text = "";
+    try {
+      if (!existsSync(path)) return { inserted: 0, removed: 0 };
+      text = readFileSync(path, "utf-8");
+    } catch {
+      return { inserted: 0, removed: 0 };
+    }
+    const bySession = new Map<string, Array<Record<string, unknown>>>();
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const e = JSON.parse(line) as Record<string, unknown>;
+        if (typeof e.sessionId !== "string" || typeof e.model !== "string" || typeof e.costUsd !== "number" || typeof e.timestamp !== "string") continue;
+        const list = bySession.get(e.sessionId) ?? [];
+        list.push(e);
+        bySession.set(e.sessionId, list);
+      } catch {
+        // skip a damaged line
+      }
+    }
+    const hasTranscript = this.db.prepare(`SELECT 1 FROM messages WHERE session_id = ? AND cost_source != 'native' LIMIT 1`);
+    const projectOf = this.db.prepare(`SELECT project_path FROM messages WHERE session_id = ? LIMIT 1`);
+    const dropOtel = this.db.prepare(`DELETE FROM messages WHERE session_id = ? AND message_id LIKE 'otel:%'`);
+    const dropNative = this.db.prepare(`DELETE FROM messages WHERE session_id = ? AND message_id = 'native:' || ?`);
+    const insert = this.db.prepare(`
+      INSERT OR IGNORE INTO messages (
+        message_id, session_id, project_path, model, timestamp, input_tokens, output_tokens,
+        cache_read_tokens, cache_creation_tokens, cost_usd, source_file, tool, cost_source, agent_type
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'claude-code', 'native', ?)
+    `);
+    let inserted = 0;
+    let removed = 0;
+    const touched = new Set<string>();
+    let earliest: string | null = null;
+    const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+    const run = this.db.transaction(() => {
+      for (const [sessionId, events] of bySession) {
+        if (hasTranscript.get(sessionId)) {
+          const r = dropOtel.run(sessionId).changes;
+          if (r > 0) {
+            removed += r;
+            touched.add(sessionId);
+          }
+          continue;
+        }
+        const project = (projectOf.get(sessionId) as { project_path: string } | undefined)?.project_path ?? "(unknown project)";
+        dropNative.run(sessionId, sessionId);
+        for (const e of events) {
+          const id = `otel:${typeof e.requestId === "string" ? e.requestId : createHash("sha1").update(JSON.stringify(e)).digest("hex").slice(0, 16)}`;
+          const res = insert.run(
+            id, sessionId, project, e.model, e.timestamp,
+            n(e.inputTokens), n(e.outputTokens), n(e.cacheReadTokens), n(e.cacheCreationTokens), n(e.costUsd),
+            path, typeof e.agentName === "string" ? e.agentName : null,
+          );
+          inserted += res.changes;
+        }
+        touched.add(sessionId);
+        const day = events.map((e) => String(e.timestamp).slice(0, 10)).sort()[0];
+        if (day && (!earliest || day < earliest)) earliest = day;
+      }
+    });
+    run();
+    for (const s of touched) this.refreshSessionMeta(s);
+    if (earliest) this.recomputeDailySummaries(earliest);
+    return { inserted, removed };
   }
 
   /**

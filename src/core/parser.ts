@@ -3,8 +3,9 @@ import { readdir } from "node:fs/promises";
 import { join, basename } from "node:path";
 
 import dayjs from "dayjs";
-import { watch } from "chokidar";
 import { CLAUDE_PROJECTS_DIR, BILLING_WINDOW_HOURS } from "./config.js";
+import { encodeClaudeProjectDir } from "./paths.js";
+import { projectTranscriptDir } from "../guard/limits.js";
 import type {
   RawJsonlMessage,
   ParsedMessage,
@@ -21,7 +22,16 @@ const DEFAULT_USAGE: MessageUsage = {
 };
 
 function extractUsage(raw: RawJsonlMessage): Partial<MessageUsage> | null {
-  return raw.message?.usage ?? raw.usage ?? raw.delta?.usage ?? null;
+  const u = raw.message?.usage ?? raw.usage ?? raw.delta?.usage ?? null;
+  if (!u) return null;
+  const oneHour = u.cache_creation?.ephemeral_1h_input_tokens;
+  return oneHour ? { ...u, cache_creation_1h_input_tokens: oneHour } : u;
+}
+
+/** MAX-merge the optional 1-hour cache-write count across streaming chunks. */
+function merge1h(a: Partial<MessageUsage>, b?: Partial<MessageUsage>): { cache_creation_1h_input_tokens?: number } {
+  const v = Math.max(a.cache_creation_1h_input_tokens ?? 0, b?.cache_creation_1h_input_tokens ?? 0);
+  return v > 0 ? { cache_creation_1h_input_tokens: v } : {};
 }
 
 function extractMessageId(raw: RawJsonlMessage): string | null {
@@ -83,6 +93,7 @@ export function parseJsonlContent(content: string, sessionId: string): ParsedMes
         usage.cache_read_input_tokens ?? 0,
         existing?.usage.cache_read_input_tokens ?? 0,
       ),
+      ...merge1h(usage, existing?.usage),
     };
 
     messageMap.set(id, {
@@ -159,9 +170,8 @@ export function decodeProjectPath(encoded: string): string {
  * has no Claude Code session directory.
  */
 export function findJsonlFilesForProject(projectPath: string): string[] {
-  const encoded = encodeProjectPath(projectPath);
-  const projectDir = join(CLAUDE_PROJECTS_DIR, encoded);
-  return findJsonlFilesSync(projectDir);
+  const projectDir = projectTranscriptDir(projectPath, CLAUDE_PROJECTS_DIR);
+  return projectDir ? findJsonlFilesSync(projectDir) : [];
 }
 
 export async function findJsonlFiles(baseDir?: string): Promise<string[]> {
@@ -248,98 +258,4 @@ export async function getActiveSessions(baseDir?: string): Promise<SessionData[]
   return activeSessions.sort(
     (a, b) => b.lastModified.getTime() - a.lastModified.getTime(),
   );
-}
-
-export interface StreamingParser {
-  onMessage: (callback: (msg: ParsedMessage) => void) => void;
-  stop: () => void;
-}
-
-export function createStreamingParser(filePath: string): StreamingParser {
-  const callbacks: Array<(msg: ParsedMessage) => void> = [];
-  const sessionId = basename(filePath, ".jsonl");
-  let anonymousCounter = 0;
-  let lastReadPosition = 0;
-  // Track per-id usage so we MAX-merge across streaming chunks (matches parseJsonlContent)
-  const usageState = new Map<string, MessageUsage>();
-
-  // Set initial position to end of file
-  try {
-    const stat = statSync(filePath);
-    lastReadPosition = stat.size;
-  } catch {
-    // File might not exist yet
-  }
-
-  const watcher = watch(filePath, { persistent: true });
-
-  watcher.on("change", () => {
-    try {
-      const stat = statSync(filePath);
-      if (stat.size <= lastReadPosition) {
-        lastReadPosition = stat.size;
-        return;
-      }
-
-      // Read only new bytes since last position
-      const fd = openSync(filePath, "r");
-      const buffer = Buffer.alloc(stat.size - lastReadPosition);
-      readSync(fd, buffer, 0, buffer.length, lastReadPosition);
-      closeSync(fd);
-      lastReadPosition = stat.size;
-
-      const newContent = buffer.toString("utf-8");
-      const lines = newContent.split("\n");
-
-      for (const line of lines) {
-        const raw = parseJsonlLine(line);
-        if (!raw) continue;
-        const usage = extractUsage(raw);
-        if (!usage) continue;
-
-        const id = extractMessageId(raw) ?? `anon_${anonymousCounter++}`;
-        const model = extractModel(raw) ?? "unknown";
-        const timestamp = extractTimestamp(raw);
-
-        const prev = usageState.get(id);
-        const mergedUsage: MessageUsage = {
-          input_tokens: Math.max(usage.input_tokens ?? 0, prev?.input_tokens ?? 0),
-          output_tokens: Math.max(usage.output_tokens ?? 0, prev?.output_tokens ?? 0),
-          cache_creation_input_tokens: Math.max(
-            usage.cache_creation_input_tokens ?? 0,
-            prev?.cache_creation_input_tokens ?? 0,
-          ),
-          cache_read_input_tokens: Math.max(
-            usage.cache_read_input_tokens ?? 0,
-            prev?.cache_read_input_tokens ?? 0,
-          ),
-        };
-        usageState.set(id, mergedUsage);
-
-        const msg: ParsedMessage = {
-          id,
-          sessionId,
-          model,
-          timestamp,
-          usage: mergedUsage,
-          totalCostUsd: raw.total_cost_usd ?? null,
-        };
-
-        for (const cb of callbacks) {
-          cb(msg);
-        }
-      }
-    } catch {
-      // File may be in the middle of a write
-    }
-  });
-
-  return {
-    onMessage(callback) {
-      callbacks.push(callback);
-    },
-    stop() {
-      watcher.close();
-    },
-  };
 }

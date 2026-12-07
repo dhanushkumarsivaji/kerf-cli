@@ -8,10 +8,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [20, 22]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node-version: [22]
 
     steps:
       - uses: actions/checkout@v4
@@ -24,5 +26,10 @@ jobs:
 
       - run: npm ci
       - run: npm run lint
-      - run: npm test
+      # Build first so the hook end-to-end benchmark (tests/hooks.test.ts) runs.
       - run: npm run build
+      - run: npm test
+      # Hook + status line latency, measured alone so other tests do not skew it.
+      - run: node scripts/bench.mjs
+        env:
+          CI: "true"

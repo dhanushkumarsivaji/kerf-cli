@@ -2,8 +2,8 @@ import dayjs from "dayjs";
 import isoWeek from "dayjs/plugin/isoWeek.js";
 import { BILLING_WINDOW_HOURS } from "./config.js";
 import type { ParsedMessage, ParsedSession } from "../types/jsonl.js";
+import { getBundledPricing, resolveModelPricing, selectRates } from "../pricing/registry.js";
 import type {
-  ModelPricing,
   PricingConfig,
   CostBreakdown,
   SessionCostSummary,
@@ -14,55 +14,13 @@ import type {
 
 dayjs.extend(isoWeek);
 
-export const MODEL_PRICING: PricingConfig = {
-  "claude-sonnet-4-20250514": {
-    input: 3,
-    output: 15,
-    cacheRead: 0.3,
-    cacheCreation: 3.75,
-  },
-  "claude-opus-4-20250514": {
-    input: 15,
-    output: 75,
-    cacheRead: 1.5,
-    cacheCreation: 18.75,
-  },
-  "claude-haiku-4-20250514": {
-    input: 0.8,
-    output: 4,
-    cacheRead: 0.08,
-    cacheCreation: 1.0,
-  },
-  // OpenAI / Codex models — per-million-token USD rates.
-  // VERIFY CURRENT RATES at platform.openai.com/pricing before each release.
-  // OpenAI has no separate cache-creation charge; cacheCreation mirrors input.
-  "gpt-5-codex": { input: 1.25, output: 10, cacheRead: 0.125, cacheCreation: 1.25 },
-  "gpt-5-mini": { input: 0.25, output: 2, cacheRead: 0.025, cacheCreation: 0.25 },
-  "gpt-5": { input: 1.25, output: 10, cacheRead: 0.125, cacheCreation: 1.25 },
-  "o4-mini": { input: 1.1, output: 4.4, cacheRead: 0.275, cacheCreation: 1.1 },
-  // Google Gemini models — VERIFY at ai.google.dev/pricing before each release.
-  "gemini-2.5-pro": { input: 1.25, output: 10, cacheRead: 0.125, cacheCreation: 1.25 },
-  "gemini-2.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.03, cacheCreation: 0.3 },
-  "gemini-3.5-flash": { input: 0.3, output: 2.5, cacheRead: 0.03, cacheCreation: 0.3 },
-  "gemini": { input: 1.25, output: 10, cacheRead: 0.125, cacheCreation: 1.25 },
-};
+/**
+ * Bundled per-model rates (read-only snapshot). Runtime lookups go through
+ * the pricing registry, which also applies ~/.kerf/pricing.json overrides.
+ */
+export const MODEL_PRICING: PricingConfig = getBundledPricing().models;
 
-// Alias mappings for short model names
-const MODEL_ALIASES: Record<string, string> = {
-  sonnet: "claude-sonnet-4-20250514",
-  opus: "claude-opus-4-20250514",
-  haiku: "claude-haiku-4-20250514",
-};
-
-export function resolveModelPricing(model: string): ModelPricing {
-  const resolved = MODEL_ALIASES[model] ?? model;
-  // Try exact match first, then prefix match
-  if (MODEL_PRICING[resolved]) return MODEL_PRICING[resolved];
-  const match = Object.keys(MODEL_PRICING).find((k) => resolved.startsWith(k) || k.startsWith(resolved));
-  if (match) return MODEL_PRICING[match];
-  // Default to sonnet pricing
-  return MODEL_PRICING["claude-sonnet-4-20250514"];
-}
+export { resolveModelPricing };
 
 export function calculateMessageCost(msg: ParsedMessage): CostBreakdown {
   // If authoritative cost is present, use it
@@ -78,20 +36,30 @@ export function calculateMessageCost(msg: ParsedMessage): CostBreakdown {
 
   const pricing = resolveModelPricing(msg.model);
   const MILLION = 1_000_000;
+  const u = msg.usage;
+  const promptTokens = u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens;
+  const rates = selectRates(pricing, promptTokens, msg.timestamp);
+
+  // 1-hour cache writes are a subset of cache_creation_input_tokens.
+  const write1h = Math.min(u.cache_creation_1h_input_tokens ?? 0, u.cache_creation_input_tokens);
+  const write5m = u.cache_creation_input_tokens - write1h;
 
   // Use multiply-then-divide to avoid floating point issues
-  const inputCost = (msg.usage.input_tokens * pricing.input) / MILLION;
-  const outputCost = (msg.usage.output_tokens * pricing.output) / MILLION;
-  const cacheReadCost = (msg.usage.cache_read_input_tokens * pricing.cacheRead) / MILLION;
-  const cacheCreationCost = (msg.usage.cache_creation_input_tokens * pricing.cacheCreation) / MILLION;
+  const inputCost = (u.input_tokens * rates.input) / MILLION;
+  const outputCost = (u.output_tokens * rates.output) / MILLION;
+  const cacheReadCost = (u.cache_read_input_tokens * rates.cacheRead) / MILLION;
+  const cacheCreationCost =
+    (write5m * rates.cacheCreation + write1h * (rates.cacheCreation1h ?? rates.cacheCreation)) / MILLION;
 
-  return {
+  const breakdown: CostBreakdown = {
     inputCost,
     outputCost,
     cacheReadCost,
     cacheCreationCost,
     totalCost: inputCost + outputCost + cacheReadCost + cacheCreationCost,
   };
+  if (pricing.unknown) breakdown.unknownModel = msg.model;
+  return breakdown;
 }
 
 export function calculateSessionCost(session: ParsedSession): SessionCostSummary {

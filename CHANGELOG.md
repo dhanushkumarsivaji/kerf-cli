@@ -5,6 +5,181 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [4.0.0] - 2026-12-06
+
+### Changed: requires Node 22 or newer
+- Node 20 is end of life, and better-sqlite3 12.10 no longer publishes Node 20 binaries. Installing on Windows failed because Node 20 cannot use the Visual Studio that current Windows images ship. Node 22 installs from a prebuilt binary.
+
+### Fixed: `kerf doctor` and the GitHub Action pointed at kerf 3
+- A session over $50 suggested `kerf efficiency`, which 4.0 removed. It now suggests `kerf status <session-id>`.
+- With a session that saved no transcript and a shell started inside Claude Code, the Transcripts "Fix:" line gave the same advice twice. It now gives the nested-shell fix once.
+- The GitHub Action `.github/actions/kerf-cost` defaults `kerf-version` to 4.0.0. A workflow that omits the input no longer installs 3.3.1.
+
+### Fixed: MCP `kerf_budget_status` wrote to the database
+- It opened its own read-write connection (running migrations, and with a project path writing `usage_snapshots`) although the MCP server is documented as read-only. It now reads budgets through the server's read-only connection and spend from the spend index, so it shows the same figures as `kerf guard status`.
+- The test suite runs with a throwaway home folder, so no test can reach the real `~/.kerf` or `~/.claude`; one test had migrated the developer's real database. CLI tests also resolve symlinked temp folders (macOS `/var` → `/private/var`) the way Claude Code does.
+
+### Added: live OpenTelemetry receiver (`kerf monitor --otel`)
+- Off by default. Listens on 127.0.0.1 only (default port 4318), accepts OTLP/HTTP JSON at `/v1/logs` (protobuf gets a 415 naming the setting to change), and keeps only an allow-list of fields from Claude Code's `api_request` events. E-mail, account and organization ids, host paths, prompt ids and any other attribute are dropped before storing; a test proves none reaches the file or the database.
+- Events go to `~/.kerf/otel-requests.jsonl` and, on the next sync, into history as `native` rows, only for sessions with no transcript (they replace the status line's single native figure; a transcript replaces both), so nothing is counted twice. Retried exports are stored once (by request id).
+- Settings for Claude Code follow the monitoring docs: `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_LOGS_PROTOCOL=http/json`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4318/v1/logs`.
+
+### Added: AI cost on cloud CI (`kerf guard` job summary)
+- On GitHub Actions (`GITHUB_STEP_SUMMARY` set), each `kerf guard` run appends a table to the job summary: program name only (never arguments), branch, limit, spend and result.
+- Finished runs are recorded in `~/.kerf/guard-runs.jsonl` with spend per transcript file. `kerf ci report` and `kerf ci gate` include them for the branch, skipping transcripts already in the database for that branch, so cloud runners no longer report $0 for agent work done there and nothing is counted twice.
+
+### Added: cost per sub-agent
+- `kerf report --by agent`: the main session versus each sub-agent type, with the number of sub-agent runs. `kerf status <id>` adds a "Sub-agents: $X of $Y (N%) in K runs" line and a table per type; `--json` includes `subagents`.
+- The type comes from the `agentType` field of Claude Code's sub-agent metadata (`agent-*.meta.json`). It is not documented, so kerf reads only that field, cleans it, and labels runs `unknown type` when it is missing or unusable. Native-only sessions cannot be split and show as `(native, not split)`.
+
+### Fixed: sub-agent transcripts were imported as sessions of their own
+- `kerf sync` used to import each `<session>/subagents/agent-*.jsonl` as a separate session in a made-up project called "subagents". It now attributes those messages to the parent session and the real project, with `agent_id` and `agent_type` (migration 6).
+- Migration 6 fixes rows imported the old way in place, from the recorded file path alone, so it works even after Claude Code has deleted the transcripts: parent session, the parent's recorded project, agent id, and the type from the metadata if it still exists (else `unknown type`). Costs are not changed, so every total stays the same. Session and daily summaries are recomputed. Before changing rows, kerf copies the database to `~/.kerf/kerf.db.pre-v6-<time>.bak`.
+
+### Added: repo rules (`.kerf.json`)
+- A repository can carry team limits (`sessionUsd`, `dailyUsd`, per-branch caps with an optional `daily`/`weekly`/`monthly` period) and model rules (`warn` or `block` a model pattern on a branch pattern) in a versioned `.kerf.json`. They only ever make limits stricter: each limit is the lower of yours and the repository's, and no key removes or raises one.
+- Data only: numbers, a version and patterns of `A-Z a-z 0-9 . _ / - *` (`*` matches `/` too); no free text, URLs or commands. Unknown keys, invalid rules, newer versions and invalid JSON produce a `kerf doctor` "Repo rules" warning and never loosen anything.
+- Enforced by the PreToolUse hook (block, or warn once per session), `kerf ci gate` (`--max` optional when a branch rule matches) and the status line; every block and warning names `.kerf.json`. `kerf guard status` and `kerf status` show the file, model rules in effect, and an active `kerf guard allow`, which lifts repo limits and model blocks for 30 minutes.
+- `kerf guard limits --ignore-repo-rules` / `--use-repo-rules`: ignore a repository's rules on your machine only; shown wherever limits are shown.
+- The spend index records spend per branch (index version 2; existing indexes are rebuilt once). Benchmark with repo rules on: kerf overhead 46-57 ms.
+
+### Changed: agents cannot lift their own limits through kerf
+- The text Claude reads when a limit or a runaway check blocks it no longer contains the commands that lift it (`kerf guard allow`, `kerf guard limits …`); those are only in the message shown to the user.
+- The PreToolUse hook denies tool calls that run kerf commands which lift or loosen limits (`guard allow`, `guard limits` with a changing flag, `init --remove`/`--plugin`, `--ignore-repo-rules`, old `budget set|remove`), telling Claude that only the user can do that in their own terminal. This stops the obvious route only; an agent could still edit config files directly (documented).
+
+### Breaking changes
+kerf 4.0 keeps the commands that help you stay within a budget or explain a bill. Removed commands still exist as stubs: they print one line naming the replacement and exit 1.
+
+| Old command | Replacement |
+|---|---|
+| `kerf roi` | `kerf report --by branch` |
+| `kerf estimate` | `kerf report` |
+| `kerf efficiency` | `kerf report --by model` |
+| `kerf cache` | `kerf report` (shows the cache hit rate) |
+| `kerf forecast` | `kerf status` (shows the projection) |
+| `kerf audit` | `kerf doctor` |
+| `kerf watch` | `kerf status`, or the status line (`kerf init`) |
+| `kerf dashboard` | `kerf report` |
+| MCP tool `kerf_efficiency` | removed; `kerf_summary`, `kerf_forecast`, `kerf_budget_status` and `kerf_query` remain |
+| `kerf budget set <usd> [-p period]` | `kerf guard limits --project <usd> --period <period>` (alias kept) |
+| `kerf budget show` | `kerf guard status` (alias kept; `--json` output unchanged) |
+| `kerf budget list` | `kerf guard list` (alias kept) |
+| `kerf budget remove` | `kerf guard limits --clear project` (alias kept) |
+| `kerf budget check` | `kerf guard status --check` (alias kept: same exit codes 0/2, silent with no limit) |
+| `kerf summary` | `kerf status` (alias kept); breakdowns and CSV move to `kerf report --by …` |
+| `kerf sessions [id]` | `kerf status --sessions` / `kerf status <id>` (alias kept) |
+| `kerf` with no command (was `watch`) | `kerf status` |
+| `kerf report --sessions` | `kerf status --sessions` |
+| `kerf report` anomaly and hourly sections | removed; `kerf report --by day` for spend over time, `kerf monitor` for anomaly alerts |
+
+- The main help shows six commands: `init`, `guard`, `status`, `report`, `ci`, `doctor`. Merged names (`budget`, `summary`, `sessions`) are hidden aliases that print a one-line notice on stderr, so `--json` output stays clean.
+- **kerf 3 hooks keep working.** kerf 3's PreToolUse hook ran `kerf budget check` on every tool call and its Stop hook parsed `kerf budget show --json`. Both keep their exit codes and JSON; `budget check` stays silent when no limit is set, never starts the price download, and prints its notice ("run `kerf init` to replace them") at most once a day.
+- `kerf init` now also sets up the status line (it keeps a status line that isn't kerf's unless you pass `--replace-statusline`; `--no-statusline` skips it) and takes limits: `--session <usd>`, `--daily <usd>`, `--project <usd> --period <period>`. Setting a limit also installs the PreToolUse hook that enforces it.
+- New `kerf status`: spend for the period, every limit with its source label, recent sessions (native-only ones marked), and the run-rate projection; `--sessions` lists sessions, `kerf status <id>` shows one. It reads new session logs first.
+- `kerf report` is rebuilt on kerf's database: `--by project|branch|model|day`, `--period` (default now `week`), `--project`, `--tool`, `--json`, `--csv`. Like `kerf status`, it reads new session logs first, and both use the same query, so their totals always match for the same period and project. It shows the cache hit rate and labels rows that include `native` figures.
+- `npm run test:bench` now interleaves bare-Node and kerf runs over 15 rounds (after 2 warm-up rounds) and compares medians of the per-round differences, so machine load can no longer produce negative or failing results. The limit stays at 100 ms of kerf overhead on top of Node start-up.
+- Plugin install instructions checked against the Claude Code plugin docs: the one-step `/plugin install kerf --marketplace dhanushkumarsivaji/kerf-cli` (Claude Code 2.1.275+), the shell form (2.1.292+) and the two-step form for any version.
+- The README is now short: a 5-line quick start, the six commands and links. The full reference moved to `docs/` (`commands.md`, `limits.md`, `pricing.md`, `ci.md`, `plugin-and-mcp.md`, `import.md`, `privacy.md`, `how-it-works.md`, `comparison.md`); release steps moved to CONTRIBUTING.md.
+- Advanced commands (`query`, `mcp`, `pricing`, `import`, `sync`, `statusline`, `hook`, `monitor`) no longer appear on the main help screen. They work as before; `kerf help <command>` documents each.
+- Runtime dependencies `glob`, `ink`, `react` and `chokidar` are gone: 6 direct dependencies instead of 10, 147 installed packages (28.2 MB) instead of 196 (37.4 MB). The npm package is 437 kB unpacked instead of 1.5 MB (the dashboard screenshot is gone too).
+- The `context` section of `~/.kerf/config.json` (context-window estimates for `audit` and `watch`) is no longer read.
+- The web dashboard is gone, including its page that loaded React from a public CDN.
+
+### Added: sessions that save no transcript
+- **Cause, measured on Claude Code 2.x:** an interactive `claude` that inherits `CLAUDE_CODE_CHILD_SESSION=1` saves no transcript. That happens when it is started from inside another Claude Code session: a terminal, editor or script opened from one. Removing only that variable, or setting `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`, brings the transcript back ([env-vars](https://code.claude.com/docs/en/env-vars)).
+- **Detection:** kerf checks whether the transcript file exists, not the environment, because every process a session starts sees that variable. A session counts as having no transcript when `transcript_path` is still missing 30 s after kerf first saw it (the docs say the file may lag) and, in the status line, Claude Code's cost is above $0.
+  - The status line shows `· no transcript`.
+  - The PreToolUse hook tells the user once per session, with the likely cause and the fix.
+  - Sessions are recorded in `~/.kerf/no-transcript.json`.
+- **New `kerf doctor` "Transcripts" check:**
+  - sessions with no transcript from the last 7 days, with their native cost;
+  - warnings when this shell has `CLAUDE_CODE_SKIP_PROMPT_HISTORY=1`, or `CLAUDE_CODE_CHILD_SESSION=1` without the force variable;
+  - where transcripts are read from, including `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PROJECT_DIR_NAME`.
+- **`CLAUDE_CONFIG_DIR` is honoured** for transcripts, settings and CLAUDE.md. Before, kerf always read `~/.claude`.
+- **`kerf guard` inside a Claude Code session** sets `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1` for its command and prints one line. Side effect, documented: that session appears in `claude --resume`.
+- **Native-only sessions are counted** by Claude Code's own figure, only while no transcript exists; a transcript replaces it, so no session is counted twice.
+  - Project budgets and the daily cap include them, labelled `price table + native`.
+  - `kerf sync` keeps one `native:<session>` history row per session (migration 5 adds `cost_source`) and deletes it once the transcript exists.
+  - `kerf sessions`, `kerf summary` and `kerf report` label them `native`.
+  - Native figures without a transcript are kept 45 days instead of 7.
+
+### Added: price cross-check
+- The status line compares Claude Code's own session cost with kerf's price-table cost for the same session, counting sub-agents on both sides. It does this once the session has cost at least $0.50 (`pricing.crossCheckMinUsd`). A gap over 5% (`pricing.crossCheckPercent`) adds `⚠` to the status line, and the next normal command warns, naming the model and both figures, once per model per week. The warning says plainly that both figures are estimates, not a bill. The check is skipped while the session's transcript does not exist yet.
+- New `kerf doctor` "Price cross-check" check: the last comparison, plus mismatches from the past week.
+- A command that waits more than about a second for the price download at exit now prints one line saying so.
+
+### Added: Claude Code's own cost for live limits
+- `kerf statusline` saves Claude Code's own session cost (`cost.total_cost_usd` from the status line input) to `~/.kerf/native/<session>.json`, because hooks do not receive it. Unchanged figures are not rewritten; files older than 7 days are pruned by normal commands.
+- The session limit uses the larger of that "native" figure and kerf's price-table figure, so it can only trigger earlier. Every live figure is labelled with its source: `native` or `price table`. Examples: `kerf $3.20 / $5.00 session (64%) · native` in the status line, and `$5.40 of $5.00 session limit (108%, native)` in block messages, `kerf guard status` and `kerf budget check`. JSON output has `source`, plus `nativeUsd` and `tableUsd` for the session limit.
+- When there is no native figure, kerf falls back to the price table. That covers `claude -p` runs (the status line does not run there), another status line, Codex CLI, and project and daily limits.
+- Measured on Claude Code 2.x:
+  - the status line does not run in `-p` mode, although project hooks do;
+  - `total_cost_usd` includes sub-agents and auxiliary requests such as session-title generation;
+  - with the same requests, it matches kerf's price table to the last digit.
+
+### Added: automatic price refresh
+- Normal commands refresh prices from LiteLLM's public price list at most once a day, while the command runs, into `~/.kerf/pricing-cache.json`. Only prices that differ from the bundle are stored. The refresh never runs from the hook, status line, MCP server or `kerf pricing`. It sends the ETag, so an unchanged file is not downloaded again.
+- A model without a price triggers an earlier refresh (at most once an hour, once per model). The hook and the status line note such models in `~/.kerf/unknown-models.json` instead of downloading. After new prices arrive, messages stored at $0 are re-costed.
+- Downloads are checked: the file must be a valid JSON object of at most 20 MB, price at least 80% of known models, and contain valid rates. A rate that moves by more than 5x keeps its old value, with a warning naming the model. If a download fails, the previous prices are kept.
+- On by default, with a one-time notice of what is downloaded and from where. Turn it off with `KERF_PRICING_AUTO_REFRESH=0` or `{"pricing": {"autoRefresh": false}}` in config.json. It is also off when `CI=true`.
+- Prices now come from three layers: bundled < downloaded < `~/.kerf/pricing.json`. A download older than the bundled prices only adds models. `kerf pricing list` shows each model's source (override, downloaded, bundled).
+- A short command waits for a refresh in progress (up to the 10 s download timeout) instead of exiting part-way through. Commands now end through one exit path (`exitCli`, in `src/cli/exit.ts`) instead of 20 separate `process.exit()` calls. The attempt is recorded when it finishes, so an interrupted download (Ctrl+C) is retried on the next command. A timeout or failure counts as an attempt.
+- Cache, state and pending files are written atomically: the data goes to a temp file, which is then renamed over the target (retried briefly on Windows). The temp file is removed on failure.
+- New `kerf doctor` "Prices" check: bundled price date, last download, whether auto-refresh is on (and why not), last result, and prices kept because of a 5x change. `kerf pricing list` shows the downloaded layer.
+- Weekly workflow `.github/workflows/refresh-prices.yml` and `npm run pricing:bundle`: update the bundled `prices.json` (known models only; only the changed numbers are edited, so the formatting is kept) and open or update a pull request. The PR lists the changes, the >5x changes that were skipped, and models not in the bundle. It needs the repository setting "Allow GitHub Actions to create and approve pull requests". PRs opened with `GITHUB_TOKEN` do not trigger CI, so the job runs lint, tests and build itself.
+
+### Changed — accurate model prices (Task 1)
+- Prices moved out of code into `src/pricing/prices.json`, checked against the official Anthropic, OpenAI and Google pricing pages on 2026-12-02. Adds every current Claude model (Opus/Sonnet/Haiku 4.x–5.5, Fable, Mythos), GPT-5.x, GPT-6.x and current Gemini models, with Haiku 5.5 / OpenAI / Gemini Pro long-context tiers, Anthropic 1-hour and OpenAI 12-hour cache-write rates, and Gemini's scheduled 2027-01-01 price change.
+- **Unknown models are no longer priced as Sonnet 4.** They count as $0, print a warning naming the model, and appear in `kerf doctor`.
+- **No prefix matching.** `gpt-5.4` used to be priced as `gpt-5`, and `claude-opus-4-5` could match `claude-opus-4`. Only exact ids and known snapshot/provider wrappers now match.
+- The `opus`, `sonnet` and `haiku` aliases now mean Opus 5.5, Sonnet 5.5 and Haiku 5.5. `kerf estimate` and `kerf efficiency` numbers change accordingly.
+- Removed prices for models no longer on the official pages (`gpt-5-codex`, `o4-mini`, `gemini-2.5-pro`, `gemini-2.5-flash`, and the non-existent `claude-haiku-4-20250514`).
+- `tokenCounter` now calls count_tokens with `claude-sonnet-5-5` (Sonnet 4 is retired).
+
+### Added
+- `kerf pricing list|update|unknown|reprice`. `update` refreshes from LiteLLM's MIT-licensed public price list into `~/.kerf/pricing.json` (known models only unless `--all`; `--dry-run` to preview).
+- `kerf doctor` check: "All models priced".
+
+### Security and honesty clean-up (Task 7)
+- **`kerf query` and the MCP server open the database read-only** and run only statements SQLite marks as returning rows (`stmt.reader`). The old keyword blocklist let `VACUUM INTO '…'` through and rejected a SELECT containing "update" in a string. The MCP server now syncs with a short-lived write connection, then serves read-only.
+- `kerf estimate`, `kerf roi`, `kerf audit --fix` and cross-tool tips are marked experimental. `audit --fix` shows the change and asks before writing (`--yes` to skip).
+- Context-window numbers are labelled as estimates and configurable in `config.json` (`context`).
+- README comparison with ccusage rewritten from ccusage's current docs; package description aligned with the README.
+- CLAUDE.md corrected: money uses JS numbers, not string precision; no structured logger.
+- New AGENTS.md, CONTRIBUTING.md, SECURITY.md.
+- GitHub Action: `kerf-cli` pinned (input `kerf-version`, default 3.3.1) instead of `@latest`; inputs passed through `env:` instead of inline `${{ }}`.
+
+### Added: live budget in the status line (Task 6)
+- `kerf statusline` prints e.g. `kerf $3.20 / $5.00 session (64%)` for Claude Code's status line, on the same fast path as the hooks. `kerf statusline --install` sets it up.
+- `npm run test:bench` runs the hook and status line latency benchmark alone (strict < 100 ms over Node start-up); CI runs it on all three OSes.
+
+### Added: Claude Code plugin (Task 5)
+- `plugin/` + `.claude-plugin/marketplace.json`: PreToolUse/Stop hooks, the kerf MCP server, and a `/kerf:cost` skill. Passes `claude plugin validate`. Not submitted to any public marketplace.
+- `kerf init --plugin`; every `kerf init` writes `~/.kerf/install.json` so the plugin can find kerf-cli. `kerf doctor` warns when plugin and settings.json hooks would both run.
+
+### Added: soft landing and runaway detection (Task 4, off by default)
+- `kerf guard limits --soft-landing on`: at the warning level and at 95% of a limit, the PreToolUse hook adds `additionalContext` asking Claude to wrap up and suggest a cheaper model.
+- `kerf guard limits --runaway warn|block`: flags sustained cost spikes, repeated identical tool calls and cache-hit collapse. `warn` tells Claude once per rule per session; `block` denies the call until `kerf guard allow`.
+
+### Added: spend limits per run, per session and per day (Task 3)
+- `kerf guard --max <usd> -- <command>` runs a (headless) agent and stops it at the limit. It passes `--max-budget-usd` to `claude -p`. Exit codes: the command's own code under the limit, `3` at the limit, `125` if it cannot start.
+- `kerf guard limits --session <usd> --daily <usd> --warn <pct>`: per-session limit (sub-agents included) and a daily cap across all projects, enforced by the PreToolUse hook.
+- `kerf guard allow [--minutes] [--session]`: temporary override; never lifts a run limit.
+- `kerf guard status`. Block messages say what was spent, the limit, and how to raise it or override.
+
+### Changed: fast, cross-platform hooks (Task 2)
+- **Hooks are one Node entry point** (`dist/hook.js <event>`, also `kerf hook <event>`). The bash scripts that needed `python3`, `grep`, `sed` and `bc` are gone, along with their duplicate embedded copies. Hooks now work on Windows.
+- **No more `npx kerf-cli@latest` fallback.** A missing install fails open. `kerf init` refuses to install hooks from the npx cache.
+- **Budget check is much faster**: it reads only new transcript lines (`~/.kerf/spend-index.json`) and caches budgets, instead of re-parsing every JSONL file on each tool call. The hook adds about 50 ms over Node start-up.
+- **Hook output follows the Claude Code hooks docs.** PreToolUse returns `permissionDecision: "deny"` with a reason for Claude; Stop shows warnings with `systemMessage`. The old Stop output `{"reason": …}` was not documented as shown to anyone.
+- `kerf init` is idempotent and upgrades old hooks; new `kerf init --remove`.
+- `kerf budget check` exits 2 at the limit, not only above it, and checks every limit.
+- Fixed: project budgets never matched on Windows, or for paths containing `.` or `_`, because transcript directory names were encoded wrongly.
+- `kerf doctor` flags old bash hooks and missing hook scripts.
+- CI runs on Ubuntu, macOS and Windows.
+
 ## [3.3.1] - 2026-06-02
 
 ### Fixed

@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join, dirname } from "node:path";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import type { KerfConfig } from "../types/config.js";
+import type { GuardConfig } from "../guard/limits.js";
 import { DEFAULT_ALERT_CONFIG, type AlertConfig } from "./alerts.js";
 
 export const DEFAULT_CONFIG: KerfConfig = {
@@ -13,18 +14,15 @@ export const DEFAULT_CONFIG: KerfConfig = {
   enableHooks: true,
 };
 
-export const CONTEXT_WINDOW_SIZE = 200_000;
-export const SYSTEM_PROMPT_TOKENS = 14_328;
-export const BUILT_IN_TOOLS_TOKENS = 15_000;
-export const AUTOCOMPACT_BUFFER_TOKENS = 33_000;
-export const MCP_TOKENS_PER_TOOL = 600;
 export const BILLING_WINDOW_HOURS = 5;
 
-export const CLAUDE_PROJECTS_DIR = join(homedir(), ".claude", "projects");
-export const CLAUDE_SETTINGS_GLOBAL = join(homedir(), ".claude", "settings.json");
+export const CLAUDE_PROJECTS_DIR = join(CLAUDE_DIR, "projects");
+export const CLAUDE_SETTINGS_GLOBAL = join(CLAUDE_DIR, "settings.json");
 export const KERF_DB_PATH = join(homedir(), ".kerf", "kerf.db");
 export const KERF_SESSION_LOG = join(homedir(), ".kerf", "session-log.jsonl");
 export const KERF_CONFIG_PATH = join(homedir(), ".kerf", "config.json");
+export { KERF_PRICING_PATH } from "./paths.js";
+import { CLAUDE_DIR } from "./paths.js";
 
 export function getConfig(): KerfConfig {
   return { ...DEFAULT_CONFIG };
@@ -33,6 +31,10 @@ export function getConfig(): KerfConfig {
 /** Shape of the persisted ~/.kerf/config.json file. All sections optional. */
 export interface KerfConfigFile {
   alerts?: Partial<AlertConfig>;
+  /** Spend limits (kerf guard limits). Read by the hook without loading this module. */
+  guard?: GuardConfig;
+  /** Price settings. `autoRefresh: false` stops the daily price download (src/pricing/autoRefresh.ts). */
+  pricing?: { autoRefresh?: boolean };
 }
 
 /** Read and parse ~/.kerf/config.json. Returns {} if missing or invalid. */

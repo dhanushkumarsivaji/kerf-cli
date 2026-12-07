@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-12-02",
+  "notes": "USD per million tokens, standard (non-batch) tier. cacheCreation = 5-minute cache write, cacheCreation1h = longer-lived cache write (Anthropic 1-hour, OpenAI 12-hour). Providers without a cache-write charge use the input rate. longContext applies to the whole request when prompt tokens (input + cache read + cache write) exceed aboveInputTokens. schedule entries replace the base rates for messages on or after 'from'.",
+  "sources": {
+    "anthropic": "https://platform.claude.com/docs/en/about-claude/pricing",
+    "openai": "https://developers.openai.com/api/docs/pricing",
+    "google": "https://aistudio.google.com/docs/pricing"
+  },
+  "aliases": {
+    "fable": "claude-fable-5-2",
+    "opus": "claude-opus-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "haiku": "claude-haiku-5-5"
+  },
+  "models": {
+    "claude-fable-5-2": { "provider": "anthropic", "input": 8, "output": 40, "cacheRead": 0.2, "cacheCreation": 10, "cacheCreation1h": 16 },
+    "claude-mythos-5-2": { "provider": "anthropic", "input": 8, "output": 40, "cacheRead": 0.2, "cacheCreation": 10, "cacheCreation1h": 16 },
+    "claude-fable-5-1": { "provider": "anthropic", "input": 10, "output": 50, "cacheRead": 0.25, "cacheCreation": 12.5, "cacheCreation1h": 20 },
+    "claude-mythos-5-1": { "provider": "anthropic", "input": 10, "output": 50, "cacheRead": 0.25, "cacheCreation": 12.5, "cacheCreation1h": 20 },
+    "claude-fable-5": { "provider": "anthropic", "input": 10, "output": 50, "cacheRead": 1, "cacheCreation": 12.5, "cacheCreation1h": 20 },
+    "claude-mythos-5": { "provider": "anthropic", "input": 10, "output": 50, "cacheRead": 1, "cacheCreation": 12.5, "cacheCreation1h": 20 },
+    "claude-opus-5-5": { "provider": "anthropic", "input": 4, "output": 20, "cacheRead": 0.2, "cacheCreation": 5, "cacheCreation1h": 8 },
+    "claude-opus-5": { "provider": "anthropic", "input": 5, "output": 25, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 10 },
+    "claude-opus-4-8": { "provider": "anthropic", "input": 5, "output": 25, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 10 },
+    "claude-opus-4-7": { "provider": "anthropic", "input": 5, "output": 25, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 10 },
+    "claude-opus-4-6": { "provider": "anthropic", "input": 5, "output": 25, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 10 },
+    "claude-opus-4-5": { "provider": "anthropic", "input": 5, "output": 25, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 10 },
+    "claude-opus-4-1": { "provider": "anthropic", "input": 15, "output": 75, "cacheRead": 1.5, "cacheCreation": 18.75, "cacheCreation1h": 30 },
+    "claude-opus-4": { "provider": "anthropic", "input": 15, "output": 75, "cacheRead": 1.5, "cacheCreation": 18.75, "cacheCreation1h": 30 },
+    "claude-sonnet-5-5": { "provider": "anthropic", "input": 2, "output": 10, "cacheRead": 0.1, "cacheCreation": 2.5, "cacheCreation1h": 4 },
+    "claude-sonnet-5": { "provider": "anthropic", "input": 2, "output": 10, "cacheRead": 0.2, "cacheCreation": 2.5, "cacheCreation1h": 4 },
+    "claude-sonnet-4-6": { "provider": "anthropic", "input": 3, "output": 15, "cacheRead": 0.3, "cacheCreation": 3.75, "cacheCreation1h": 6 },
+    "claude-sonnet-4-5": { "provider": "anthropic", "input": 3, "output": 15, "cacheRead": 0.3, "cacheCreation": 3.75, "cacheCreation1h": 6 },
+    "claude-sonnet-4": { "provider": "anthropic", "input": 3, "output": 15, "cacheRead": 0.3, "cacheCreation": 3.75, "cacheCreation1h": 6 },
+    "claude-haiku-5-5": {
+      "provider": "anthropic", "input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheCreation": 0.125, "cacheCreation1h": 0.2,
+      "longContext": { "aboveInputTokens": 100000, "input": 0.5, "output": 2.5, "cacheRead": 0.05, "cacheCreation": 0.625, "cacheCreation1h": 1 }
+    },
+    "claude-haiku-4-5": { "provider": "anthropic", "input": 1, "output": 5, "cacheRead": 0.1, "cacheCreation": 1.25, "cacheCreation1h": 2 },
+
+    "gpt-6.2-astra": {
+      "provider": "openai", "input": 8, "output": 40, "cacheRead": 0.4, "cacheCreation": 10, "cacheCreation1h": 20,
+      "longContext": { "aboveInputTokens": 272000, "input": 16, "output": 60, "cacheRead": 0.8, "cacheCreation": 20, "cacheCreation1h": 40 }
+    },
+    "gpt-6.2-sol": {
+      "provider": "openai", "input": 2, "output": 10, "cacheRead": 0.1, "cacheCreation": 2.5, "cacheCreation1h": 5,
+      "longContext": { "aboveInputTokens": 272000, "input": 4, "output": 15, "cacheRead": 0.2, "cacheCreation": 5, "cacheCreation1h": 10 }
+    },
+    "gpt-6-astra": {
+      "provider": "openai", "input": 10, "output": 50, "cacheRead": 1, "cacheCreation": 12.5, "cacheCreation1h": 25,
+      "longContext": { "aboveInputTokens": 272000, "input": 20, "output": 75, "cacheRead": 2, "cacheCreation": 25, "cacheCreation1h": 50 }
+    },
+    "gpt-6.1-sol": {
+      "provider": "openai", "input": 2, "output": 10, "cacheRead": 0.1, "cacheCreation": 2.5, "cacheCreation1h": 5,
+      "longContext": { "aboveInputTokens": 272000, "input": 4, "output": 15, "cacheRead": 0.2, "cacheCreation": 5, "cacheCreation1h": 10 }
+    },
+    "gpt-6.1-terra": {
+      "provider": "openai", "input": 1, "output": 5, "cacheRead": 0.05, "cacheCreation": 1.25, "cacheCreation1h": 2.5,
+      "longContext": { "aboveInputTokens": 272000, "input": 2, "output": 7.5, "cacheRead": 0.1, "cacheCreation": 2.5, "cacheCreation1h": 5 }
+    },
+    "gpt-6-sol": {
+      "provider": "openai", "input": 2, "output": 10, "cacheRead": 0.2, "cacheCreation": 2.5, "cacheCreation1h": 5,
+      "longContext": { "aboveInputTokens": 272000, "input": 4, "output": 15, "cacheRead": 0.4, "cacheCreation": 5, "cacheCreation1h": 10 }
+    },
+    "gpt-6-luna": {
+      "provider": "openai", "input": 0.1, "output": 0.5, "cacheRead": 0.01, "cacheCreation": 0.125, "cacheCreation1h": 0.25,
+      "longContext": { "aboveInputTokens": 272000, "input": 0.2, "output": 0.75, "cacheRead": 0.02, "cacheCreation": 0.25, "cacheCreation1h": 0.5 }
+    },
+    "gpt-5.6-sol": {
+      "provider": "openai", "input": 5, "output": 30, "cacheRead": 0.5, "cacheCreation": 6.25, "cacheCreation1h": 12.5,
+      "longContext": { "aboveInputTokens": 272000, "input": 10, "output": 45, "cacheRead": 1, "cacheCreation": 12.5, "cacheCreation1h": 25 }
+    },
+    "gpt-5.6-terra": {
+      "provider": "openai", "input": 2, "output": 12, "cacheRead": 0.2, "cacheCreation": 2.5, "cacheCreation1h": 5,
+      "longContext": { "aboveInputTokens": 272000, "input": 4, "output": 18, "cacheRead": 0.4, "cacheCreation": 5, "cacheCreation1h": 10 }
+    },
+    "gpt-5.6-luna": {
+      "provider": "openai", "input": 0.2, "output": 1.2, "cacheRead": 0.02, "cacheCreation": 0.25, "cacheCreation1h": 0.5,
+      "longContext": { "aboveInputTokens": 272000, "input": 0.4, "output": 1.8, "cacheRead": 0.04, "cacheCreation": 0.5, "cacheCreation1h": 1 }
+    },
+    "gpt-5.5": {
+      "provider": "openai", "input": 5, "output": 30, "cacheRead": 0.5, "cacheCreation": 5,
+      "longContext": { "aboveInputTokens": 272000, "input": 10, "output": 45, "cacheRead": 1, "cacheCreation": 10 }
+    },
+    "gpt-5.5-pro": {
+      "provider": "openai", "input": 30, "output": 180, "cacheRead": 30, "cacheCreation": 30,
+      "longContext": { "aboveInputTokens": 272000, "input": 60, "output": 270, "cacheRead": 60, "cacheCreation": 60 }
+    },
+    "gpt-5.4": {
+      "provider": "openai", "input": 2.5, "output": 15, "cacheRead": 0.25, "cacheCreation": 2.5,
+      "longContext": { "aboveInputTokens": 272000, "input": 5, "output": 22.5, "cacheRead": 0.5, "cacheCreation": 5 }
+    },
+    "gpt-5.4-pro": {
+      "provider": "openai", "input": 30, "output": 180, "cacheRead": 30, "cacheCreation": 30,
+      "longContext": { "aboveInputTokens": 272000, "input": 60, "output": 270, "cacheRead": 60, "cacheCreation": 60 }
+    },
+    "gpt-5.4-mini": { "provider": "openai", "input": 0.75, "output": 4.5, "cacheRead": 0.075, "cacheCreation": 0.75 },
+    "gpt-5.4-nano": { "provider": "openai", "input": 0.2, "output": 1.25, "cacheRead": 0.02, "cacheCreation": 0.2 },
+    "gpt-5.3-codex": { "provider": "openai", "input": 1.75, "output": 14, "cacheRead": 0.175, "cacheCreation": 1.75 },
+    "gpt-5.2": { "provider": "openai", "input": 1.75, "output": 14, "cacheRead": 0.175, "cacheCreation": 1.75 },
+    "gpt-5.2-pro": { "provider": "openai", "input": 21, "output": 168, "cacheRead": 21, "cacheCreation": 21 },
+    "gpt-5.1": { "provider": "openai", "input": 1.25, "output": 10, "cacheRead": 0.125, "cacheCreation": 1.25 },
+    "gpt-5": { "provider": "openai", "input": 1.25, "output": 10, "cacheRead": 0.125, "cacheCreation": 1.25 },
+    "gpt-5-mini": { "provider": "openai", "input": 0.25, "output": 2, "cacheRead": 0.025, "cacheCreation": 0.25 },
+    "gpt-5-nano": { "provider": "openai", "input": 0.05, "output": 0.4, "cacheRead": 0.005, "cacheCreation": 0.05 },
+    "gpt-5-pro": { "provider": "openai", "input": 15, "output": 120, "cacheRead": 15, "cacheCreation": 15 },
+    "gpt-4.1": { "provider": "openai", "input": 2, "output": 8, "cacheRead": 0.5, "cacheCreation": 2 },
+    "gpt-4.1-mini": { "provider": "openai", "input": 0.4, "output": 1.6, "cacheRead": 0.1, "cacheCreation": 0.4 },
+    "o3": { "provider": "openai", "input": 2, "output": 8, "cacheRead": 0.5, "cacheCreation": 2 },
+
+    "gemini-3.1-pro-preview": {
+      "provider": "google", "input": 2, "output": 12, "cacheRead": 0.2, "cacheCreation": 2,
+      "longContext": { "aboveInputTokens": 200000, "input": 4, "output": 18, "cacheRead": 0.4, "cacheCreation": 4 }
+    },
+    "gemini-3.1-flash-lite": { "provider": "google", "input": 0.25, "output": 1.5, "cacheRead": 0.025, "cacheCreation": 0.25 },
+    "gemini-3-flash-preview": { "provider": "google", "input": 0.5, "output": 3, "cacheRead": 0.05, "cacheCreation": 0.5 },
+    "gemini-3.5-flash-lite": { "provider": "google", "input": 0.3, "output": 2.5, "cacheRead": 0.03, "cacheCreation": 0.3 },
+    "gemini-2.5-flash-lite": { "provider": "google", "input": 0.1, "output": 0.4, "cacheRead": 0.01, "cacheCreation": 0.1 },
+    "gemini-3.6-flash": {
+      "provider": "google", "input": 0.75, "output": 3.75, "cacheRead": 0.075, "cacheCreation": 0.75,
+      "schedule": [{ "from": "2027-01-01", "input": 1.5, "output": 7.5, "cacheRead": 0.15, "cacheCreation": 1.5 }]
+    },
+    "gemini-3.8-flash": {
+      "provider": "google", "input": 0.75, "output": 3.75, "cacheRead": 0.075, "cacheCreation": 0.75,
+      "schedule": [{ "from": "2027-01-01", "input": 1.5, "output": 7.5, "cacheRead": 0.15, "cacheCreation": 1.5 }]
+    },
+    "gemini-4-carbon": { "provider": "google", "input": 4, "output": 20, "cacheRead": 0.2, "cacheCreation": 4 },
+    "gemini-4-neon": { "provider": "google", "input": 3, "output": 15, "cacheRead": 0.15, "cacheCreation": 3 },
+    "gemini-4-hydrogen": { "provider": "google", "input": 1.5, "output": 7.5, "cacheRead": 0.075, "cacheCreation": 1.5 },
+    "gemini-4-argon": { "provider": "google", "input": 4, "output": 20, "cacheRead": 0.2, "cacheCreation": 4 }
+  }
+}
