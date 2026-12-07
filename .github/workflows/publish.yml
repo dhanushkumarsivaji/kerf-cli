@@ -48,8 +48,11 @@ jobs:
           if npm view "kerf-cli@${VERSION}" version >/dev/null 2>&1; then
             echo "kerf-cli@${VERSION} is already published — nothing to do."
           else
-            npm publish --provenance --access public
-            echo "Published kerf-cli@${VERSION}."
+            # The NPM_TOKEN is stage-only: npm publish is rejected with
+            # E_STAGE_REQUIRED. Staging uploads the version; a maintainer
+            # approves it with 2FA (npm stage approve, or the Staged Packages page).
+            npm stage publish --provenance --access public
+            echo "Staged kerf-cli@${VERSION}. It is not installable until a maintainer approves it."
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
