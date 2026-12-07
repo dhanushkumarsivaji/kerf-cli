@@ -49,8 +49,10 @@ jobs:
             echo "kerf-cli@${VERSION} is already published — nothing to do."
           else
             # The NPM_TOKEN is stage-only: npm publish is rejected with
-            # E_STAGE_REQUIRED. Staging uploads the version; a maintainer
-            # approves it with 2FA (npm stage approve, or the Staged Packages page).
+            # E_STAGE_REQUIRED. Node 22's npm has no `stage` command (added in
+            # npm 11.15). Staging uploads the version; a maintainer approves it
+            # with 2FA (npm stage approve, or the Staged Packages page).
+            npm install -g npm@12.2.3
             npm stage publish --provenance --access public
             echo "Staged kerf-cli@${VERSION}. It is not installable until a maintainer approves it."
           fi
